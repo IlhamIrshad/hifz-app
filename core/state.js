@@ -1,0 +1,138 @@
+// The whole app state is worked out from one shared history of events, so two devices holding the same
+// events always show the same schedule and progress, whatever order the events reached them in.
+//
+// Every event is {id, at, dev, type, ...}: `at` is when it happened (ms), and (at, id) is the one order used
+// everywhere. Events are never changed or deleted, except a device's own unsubmitted draft marks.
+//
+//   plan      {day, run, extra, items: [[start, end, budgetPages, weight]]}   the passages planned for a day
+//   newadd    {day, start, end}                                              new material about to be recited
+//   draft     {pid, attempt, marks, partner_done}                            marks before submitting (latest wins)
+//   submit    {pid, kind, date, start, end, day, self, partner}              a graded passage
+//   correct   {target, self, partner}  /  undo {target}                      of a submit event
+//   drop      {pid}
+//   schedule  {action: pause|resume|remove, start, end}
+//   config    {changes}
+import { DEFAULTS } from './config.js';
+import { toDay } from './days.js';
+import { AGAIN, GOOD, HARD, REVIEW, Scheduler } from './fsrs.js';
+
+export const GRADE = { again: AGAIN, hard: HARD, good: GOOD };
+export const NAME = { 1: 'again', 2: 'hard', 3: 'good' };
+export const inOrder = (a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+export const planPid = (day, start, end) => `${day}.${start}-${end}`;
+export const emptyDraft = () => ({ self: {}, partner: {}, partner_done: false });
+
+const markOf = (marks, id) => {
+  const m = marks?.[id];
+  const grade = GRADE[m?.grade] || GOOD;
+  return { grade, error: grade === AGAIN ? m.error || null : null, jump: grade === AGAIN ? m.jump || null : null };
+};
+
+// The final grade is the worse of the two attempts; on a tie the self-attempt's error counts.
+export function combine(id, self, partner) {
+  const s = markOf(self, id), p = partner ? markOf(partner, id) : null;
+  const worst = !p || s.grade <= p.grade ? s : p;
+  return { rating: worst.grade, self: s, partner: p, error: worst.error, jump: worst.jump };
+}
+
+export function buildState(mushaf, events) {
+  const n = mushaf.n, ordered = [...events].sort(inOrder);
+  const corrected = new Map(), undone = new Set();
+  let cfg = { ...DEFAULTS };
+  for (const e of ordered) {
+    if (e.type === 'correct') corrected.set(e.target, e);
+    else if (e.type === 'undo') undone.add(e.target);
+    else if (e.type === 'config') cfg = { ...cfg, ...e.changes };
+  }
+  const scheduled = new Uint8Array(n), paused = new Uint8Array(n), added = new Int32Array(n);
+  const history = new Map();   // ayah id -> its reviews, in order
+  const passages = new Map();  // in the order they came to be
+  const runs = new Map(), planned = new Set(), duplicates = [];
+  let order = 0;
+
+  const touches = (p, a, b) => p.start <= b && a <= p.end;
+  for (const e of ordered) {
+    order++;
+    if (e.type === 'plan') {
+      if (!e.extra) {
+        if (e.run === 0 && planned.has(e.day)) continue;  // two devices planned the same day apart: the first plan counts
+        planned.add(e.day);
+      }
+      runs.set(e.day, (runs.get(e.day) || 0) + 1);
+      for (const [start, end, budget, weight] of e.items) {
+        const pid = planPid(e.day, start, end);
+        const busy = [...passages.values()].some(p => (p.status === 'open' || (p.status === 'submitted' && p.date === e.day)) && touches(p, start, end));
+        const whole = () => { for (let i = start - 1; i < end; i++) if (!scheduled[i]) return false; return true; };
+        if (passages.get(pid)?.status === 'submitted' || busy || !whole()) continue;
+        passages.set(pid, { id: pid, date: e.day, kind: e.extra ? 'extra' : 'review', status: 'open', start, end, budget, weight, order, draft: emptyDraft() });
+      }
+    } else if (e.type === 'newadd') {
+      passages.set(`add.${e.id}`, { id: `add.${e.id}`, date: e.day, kind: 'add', status: 'open', start: e.start, end: e.end, budget: null, weight: null, order, draft: emptyDraft() });
+    } else if (e.type === 'draft') {
+      const p = passages.get(e.pid);
+      if (p?.status !== 'open') continue;
+      if (e.attempt) p.draft[e.attempt] = e.marks || {};
+      if (typeof e.partner_done === 'boolean') p.draft.partner_done = e.partner_done;
+    } else if (e.type === 'drop') {
+      const p = passages.get(e.pid);
+      if (p?.status === 'open') p.status = 'dropped';
+    } else if (e.type === 'submit') {
+      let p = passages.get(e.pid);
+      if (!p) passages.set(e.pid, p = { id: e.pid, date: e.date, kind: e.kind, status: 'open', start: e.start, end: e.end, budget: null, weight: null, order, draft: emptyDraft() });
+      if (undone.has(e.id)) {  // taken back: open again, with its marks ready to fix
+        p.status = 'open';
+        p.draft = { self: e.self || {}, partner: e.partner || {}, partner_done: !!e.partner };
+        continue;
+      }
+      if (p.status === 'submitted') { duplicates.push(e.id); continue; }  // graded on two devices: the earlier one counts
+      const marks = corrected.get(e.id) || e, isAdd = e.kind === 'add', day = toDay(e.day);
+      p.status = 'submitted'; p.submit = e.id; p.corrected = corrected.has(e.id); p.graded = [];
+      for (let id = e.start; id <= e.end; id++) {
+        const i = id - 1;
+        if (isAdd ? scheduled[i] || paused[i] : !scheduled[i]) continue;
+        if (isAdd) { scheduled[i] = 1; added[i] = day; }
+        if (!history.has(id)) history.set(id, []);
+        history.get(id).push({ day, order, first: isAdd, submit: e.id, date: e.day, ...combine(id, marks.self, isAdd ? null : marks.partner) });
+        p.graded.push(id);
+      }
+    } else if (e.type === 'schedule') {
+      const hit = [];
+      for (let i = e.start - 1; i < e.end; i++) {
+        if (e.action === 'resume' ? !paused[i] : !(scheduled[i] || (e.action === 'remove' && paused[i]))) continue;
+        hit.push(i + 1);
+        scheduled[i] = e.action === 'resume' ? 1 : 0;
+        paused[i] = e.action === 'pause' ? 1 : 0;
+      }
+      if (e.action !== 'resume') for (const p of passages.values()) {
+        if (p.status === 'open' && p.kind !== 'add' && hit.some(id => p.start <= id && id <= p.end)) p.status = 'dropped';
+      }
+    }
+  }
+
+  // each ayah's card, by replaying its reviews with the settings in force now
+  const sched = new Scheduler(cfg), cards = new Array(n).fill(null), reviews = [];
+  for (const [id, list] of history) {
+    list.sort((a, b) => a.day - b.day || a.order - b.order);
+    let card = null;
+    for (const r of list) {
+      if (r.first) card = null;
+      r.elapsed = card ? r.day - card.last : null;
+      r.predicted = card ? sched.recall(card.s, r.elapsed) : null;
+      card = sched.review(card, r.rating, r.day, id);
+      reviews.push({ ayah: id, ...r });
+    }
+    if (scheduled[id - 1] || paused[id - 1]) cards[id - 1] = card;
+  }
+  // a passage left open by one device's plan, all of it since recited through another's
+  for (const p of passages.values()) {
+    if (p.status !== 'open' || p.kind === 'add') continue;
+    let done = true;
+    for (let id = p.start; done && id <= p.end; id++) done = !!history.get(id)?.some(r => r.order > p.order && r.day >= toDay(p.date));
+    if (done) p.status = 'covered';
+  }
+
+  const snap = { n, lengths: mushaf.lengths, cum: mushaf.cum, pages: mushaf.page, surahs: mushaf.surah, scheduled,
+    s: new Float64Array(n).fill(1), last: new Int32Array(n), due: new Int32Array(n), relearning: new Uint8Array(n) };
+  cards.forEach((c, i) => { if (c) { snap.s[i] = c.s; snap.last[i] = c.last; snap.due[i] = c.due; snap.relearning[i] = c.state !== REVIEW ? 1 : 0; } });
+  return { cfg, sched, cards, snap, scheduled, paused, added, passages, history, reviews, runs, planned, duplicates };
+}

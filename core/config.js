@@ -1,0 +1,61 @@
+// Settings, their defaults and limits (hifz/config.py).
+export class UserError extends Error {}
+
+export const DEFAULTS = Object.freeze({
+  desired_retention: 0.9, maximum_interval: 60, fsrs_parameters: null, enable_fuzzing: true, relearn_days: 1,
+  relearn_bonus: 30, overdue_grace_days: 7, theta: 0.6, min_passage_lines: 7.5, budget_slack_lines: 2, lines_per_page: 15,
+  budget_distribution: [{ pages: 0.5, p: 0.25 }, { pages: 1, p: 0.3 }, { pages: 2, p: 0.23 }, { pages: 5, p: 0.14 }, { pages: 10, p: 0.08 }],
+  weight_noise: 0, end_at_page_or_surah: true, daily_budget_pages: 5, new_pages_per_week_cap: null, day_starts_at_hour: 4,
+  forecast_days: 30, min_reviews_for_refit: 512, calibration_bin_width: 0.05, calibration_min_r: 0.7,
+});
+
+const RULES = {
+  desired_retention: [0.7, 0.99], maximum_interval: [1, 36500, true], relearn_days: [1, 30, true], relearn_bonus: [0, 200],
+  theta: [0, 1], min_passage_lines: [0.5, 150], budget_slack_lines: [0, 30], lines_per_page: [1, 30, true], weight_noise: [0, 5],
+  daily_budget_pages: [0.5, 100], day_starts_at_hour: [0, 23, true], forecast_days: [7, 365, true],
+  min_reviews_for_refit: [1, 1e7, true], calibration_bin_width: [0.01, 0.5], calibration_min_r: [0, 0.99],
+};
+const empty = v => v === null || v === undefined || v === '';
+
+function clean(key, value) {
+  if (key === 'enable_fuzzing' || key === 'end_at_page_or_surah') {
+    if (typeof value !== 'boolean') throw new UserError(`${key} must be true or false`);
+    return value;
+  }
+  if (key === 'overdue_grace_days') {
+    if (empty(value)) return null;
+    const v = Math.trunc(+value);
+    if (!(v >= 0 && v <= 365)) throw new UserError('overdue_grace_days must be between 0 and 365, or empty');
+    return v;
+  }
+  if (key === 'new_pages_per_week_cap') {
+    if (empty(value) || +value === 0) return null;
+    if (!(+value > 0)) throw new UserError('new_pages_per_week_cap must be positive or empty');
+    return +value;
+  }
+  if (key === 'fsrs_parameters') {
+    if (value === null) return null;
+    if (!Array.isArray(value) || value.length !== 21 || !value.every(Number.isFinite)) throw new UserError('fsrs_parameters needs 21 numbers');
+    return value.map(Number);
+  }
+  if (key === 'budget_distribution') {
+    const items = (value || []).map(d => ({ pages: +d.pages, p: +d.p }));
+    if (!items.length || items.some(d => !(d.pages > 0) || !(d.p >= 0))) throw new UserError('budget_distribution needs positive sizes and non-negative probabilities');
+    const total = items.reduce((t, d) => t + d.p, 0);
+    if (total <= 0) throw new UserError('budget_distribution probabilities must not all be zero');
+    return items.map(d => ({ pages: d.pages, p: d.p / total }));
+  }
+  const [lo, hi, whole] = RULES[key], v = empty(value) ? NaN : whole ? Math.trunc(+value) : +value;
+  if (Number.isNaN(v)) throw new UserError(`${key} must be a number`);
+  if (v < lo || v > hi) throw new UserError(`${key} must be between ${lo} and ${hi}`);
+  return v;
+}
+
+export function validate(changes) {
+  const out = {};
+  for (const [k, v] of Object.entries(changes)) {
+    if (!(k in DEFAULTS)) throw new UserError(`unknown setting: ${k}`);
+    out[k] = clean(k, v);
+  }
+  return out;
+}

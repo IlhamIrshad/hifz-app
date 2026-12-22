@@ -1,0 +1,313 @@
+// The same requests the laptop app's server answers (hifz/server.py), answered on the device from the shared history.
+import { UserError, validate } from './config.js';
+import { toDay, toIso, todayIso } from './days.js';
+import { forecast, planToday } from './planner.js';
+import { AGAIN, DEFAULT_PARAMETERS } from './fsrs.js';
+import { GRADE, NAME, buildState, combine, emptyDraft, planPid } from './state.js';
+
+const round = (x, d) => { const k = 10 ** d; return Math.round((x + Number.EPSILON) * k) / k; };
+const g = x => String(+(+x).toPrecision(6));
+
+// log: {events(), append(type, fields), draft(pid, attempt, fields)}
+export function createApi(mushaf, log, { today = null } = {}) {
+  let cached = null, version = null, baseForecast = null;
+  const state = () => {
+    if (version !== log.version) { cached = buildState(mushaf, log.events()); version = log.version; baseForecast = null; }
+    return cached;
+  };
+  const dayNow = () => (today ? today() : todayIso(state().cfg));
+  const lpp = () => state().cfg.lines_per_page;
+
+  const passage = pid => {
+    const p = state().passages.get(pid);
+    if (!p) throw new UserError(`no passage ${pid}`);
+    return p;
+  };
+  const gradable = p => {
+    if (p.status === 'submitted') return p.graded;
+    const st = state(), ids = [];
+    for (let id = p.start; id <= p.end; id++) if (p.kind !== 'add' || !(st.scheduled[id - 1] || st.paused[id - 1])) ids.push(id);
+    return ids;
+  };
+  const linesOf = p => mushaf.lines(p.start, p.end);
+  const reviewOf = (p, id) => state().history.get(id).find(r => r.submit === p.submit);
+  const tally = p => p.graded.reduce((t, id) => { t[NAME[reviewOf(p, id).rating]]++; return t; }, { again: 0, hard: 0, good: 0 });
+
+  function summary(p) {
+    const lines = linesOf(p), out = {
+      id: p.id, date: p.date, kind: p.kind, status: p.status, lines, pages_len: round(lines / lpp(), 2), budget_pages: p.budget,
+      start: mushaf.brief(p.start), end: mushaf.brief(p.end), cue: mushaf.cue(p.start), n_ayahs: p.end - p.start + 1,
+      stop: mushaf.stop(p.end, lines, lpp()),
+    };
+    if (p.status === 'submitted') out.tally = tally(p);
+    return out;
+  }
+
+  function detail(pid) {
+    const p = passage(pid), st = state(), out = summary(p), grade = gradable(p), can = new Set(grade);
+    out.pages = [];
+    for (let pg = mushaf.page[p.start - 1]; pg <= mushaf.page[p.end - 1]; pg++) {
+      const info = mushaf.pageInfo(pg);
+      info.ayahs = [];
+      for (let id = info.first_ayah; id <= info.last_ayah; id++) {
+        info.ayahs.push({ id, surah: mushaf.surah[id - 1], ayah: mushaf.no[id - 1], rects: mushaf.rects[id - 1],
+          in_passage: p.start <= id && id <= p.end, gradable: can.has(id), in_schedule: !!st.scheduled[id - 1] });
+      }
+      out.pages.push(info);
+    }
+    out.gradable = grade;
+    out.draft = p.status === 'submitted' ? emptyDraft() : p.draft;
+    out.partner_allowed = p.kind !== 'add';
+    if (p.status === 'submitted') {
+      out.corrected = p.corrected;
+      out.result = {};
+      out.marks = { ...emptyDraft(), partner_done: grade.some(id => reviewOf(p, id).partner) };
+      for (const id of grade) {
+        const r = reviewOf(p, id);
+        out.result[id] = { rating: r.rating, self: r.self.grade, partner: r.partner?.grade ?? null, error: r.error, jump: r.jump };
+        for (const a of ['self', 'partner']) if (r[a] && r[a].grade < 3) out.marks[a][id] = { ...r[a], grade: NAME[r[a].grade] };
+      }
+    }
+    return out;
+  }
+
+  // -------------------------------------------------------------- planning
+  function takenAndUsed(day) {
+    const taken = new Uint8Array(mushaf.n);
+    let used = 0;
+    for (const p of state().passages.values()) {
+      if (p.status === 'dropped' || !(p.date === day || p.status === 'open')) continue;
+      taken.fill(1, p.start - 1, p.end);
+      if (p.kind === 'review' && p.status !== 'covered') used += linesOf(p);
+    }
+    return { taken, used };
+  }
+  function plan(day, extra) {
+    const st = state(), { taken, used } = takenAndUsed(day), run = st.runs.get(day) || 0;
+    const items = planToday(st.snap, toDay(day), day, st.cfg, { runsToday: run, taken, usedLines: used, extra });
+    log.append('plan', { day, run, extra, items: items.map(p => [p.start + 1, p.end + 1, p.budget / st.cfg.lines_per_page, p.weight]) });
+    return items.map(p => planPid(day, p.start + 1, p.end + 1));
+  }
+  function backlog(day) {
+    const { snap } = state(), { taken } = takenAndUsed(day), d = toDay(day);
+    let lines = 0;
+    for (let i = 0; i < mushaf.n; i++) if (snap.scheduled[i] && snap.due[i] <= d && !taken[i]) lines += snap.lengths[i];
+    return lines / lpp();
+  }
+  const loads = (day, fresh = []) => {
+    const st = state();
+    if (fresh.length) return forecast(st.snap, st.cards, toDay(day), st.cfg, st.cfg.forecast_days, fresh);
+    if (baseForecast?.day !== day) baseForecast = { day, load: forecast(st.snap, st.cards, toDay(day), st.cfg) };
+    return baseForecast.load;
+  };
+  const dated = (load, day) => load.map((v, k) => ({ date: toIso(toDay(day) + k), pages: round(v, 2) }));
+
+  function todayView(day) {
+    if (!state().planned.has(day)) plan(day, false);
+    const st = state(), late = p => (p.status === 'submitted' ? 1 : 0);
+    const rows = [...st.passages.values()].filter(p => p.status !== 'dropped' && p.status !== 'covered' && (p.date === day || (p.status === 'open' && p.date < day)))
+      .sort((a, b) => late(a) - late(b) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) || a.order - b.order);
+    return {
+      date: day, passages: rows.map(summary), budget_pages: st.cfg.daily_budget_pages,
+      planned_pages: round(rows.filter(p => p.kind === 'review').reduce((t, p) => t + linesOf(p), 0) / lpp(), 2),
+      backlog_pages: round(backlog(day), 2), in_schedule: st.scheduled.reduce((a, b) => a + b, 0), forecast: dated(loads(day), day),
+    };
+  }
+
+  // --------------------------------------------------------------- grading
+  function cleanMarks(marks, allowed) {
+    const out = {};
+    for (const [k, v] of Object.entries(marks || {})) {
+      if (!allowed.has(+k)) throw new UserError(`ayah ${k} is not graded in this passage`);
+      const grade = v?.grade ?? 'good', name = typeof grade === 'number' ? NAME[grade] : grade;
+      if (!GRADE[name]) throw new UserError(`grade must be Again, Hard or Good (got ${grade})`);
+      if (v.error && !['stuck', 'skipped', 'jump'].includes(v.error)) throw new UserError(`unknown error type '${v.error}'`);
+      const jump = mushaf.resolve(v?.jump);
+      if (name === 'good') continue;
+      out[+k] = GRADE[name] === AGAIN ? { grade: name, error: v.error || null, jump: jump ? mushaf.ref(jump) : null } : { grade: name };
+    }
+    return out;
+  }
+  function submit(pid, body, day) {
+    const p = passage(pid);
+    if (p.status !== 'open') throw new UserError(p.status === 'submitted' ? 'this passage is already submitted' : 'this passage was dropped');
+    const ids = gradable(p);
+    if (!ids.length) throw new UserError('nothing to grade: every ayah here is already in the schedule');
+    if (p.kind !== 'add') { const st = state(); for (const id of ids) if (!st.scheduled[id - 1]) throw new UserError(`ayah ${id} is not in the schedule`); }
+    const allowed = new Set(ids), self = 'self' in body ? body.self : p.draft.self;
+    const partner = p.kind === 'add' ? null : 'partner' in body ? body.partner : p.draft.partner_done ? p.draft.partner : null;
+    log.append('submit', { pid, kind: p.kind, date: p.date, start: p.start, end: p.end, day, self: cleanMarks(self, allowed), partner: partner && cleanMarks(partner, allowed) });
+    return { id: pid, tally: tally(passage(pid)) };
+  }
+  const submitted = pid => {
+    const p = passage(pid);
+    if (p.status !== 'submitted') throw new UserError('only a submitted passage can be corrected or undone');
+    return p;
+  };
+  function correct(pid, body) {
+    const p = submitted(pid), allowed = new Set(p.graded), was = p.graded.map(id => JSON.stringify(facts(reviewOf(p, id))));
+    const self = cleanMarks(body.self, allowed), partner = body.partner && p.kind !== 'add' ? cleanMarks(body.partner, allowed) : null;
+    const changed = p.graded.filter((id, k) => JSON.stringify(facts(combine(id, self, partner))) !== was[k]).length;
+    if (changed) log.append('correct', { target: p.submit, self, partner });
+    return { id: pid, changed, tally: tally(passage(pid)) };
+  }
+  const facts = r => [r.rating, r.self.grade, r.partner?.grade ?? null, r.error, r.jump];
+  function undo(pid) {
+    const p = submitted(pid), n = p.graded.length;
+    if (p.kind === 'add') for (const id of p.graded) {
+      const list = state().history.get(id);
+      if (list.at(-1).submit !== p.submit) throw new UserError('some of these ayahs have been reviewed since; remove them from the schedule instead');
+    }
+    log.append('undo', { target: p.submit });
+    return { id: pid, reopened: n };
+  }
+
+  // ---------------------------------------------------- adding, pausing, removing
+  function addPreview(sel, day) {
+    const [a, b] = mushaf.range(sel), st = state(), cfg = st.cfg, fresh = [];
+    let already = 0, paused = 0, freshLines = 0;
+    for (let id = a; id <= b; id++) {
+      if (st.scheduled[id - 1]) already++; else if (st.paused[id - 1]) paused++; else { fresh.push(id); freshLines += mushaf.lengths[id - 1]; }
+    }
+    const base = loads(day), withNew = fresh.length ? loads(day, fresh) : base, budget = cfg.daily_budget_pages, warnings = [];
+    const over = withNew.filter(v => v > budget + 1e-9).length;
+    if (over) {
+      const peak = withNew.indexOf(Math.max(...withNew));
+      warnings.push(`Forecast load exceeds your ${g(budget)}-page daily budget on ${over} of the next ${withNew.length} days (peak ${withNew[peak].toFixed(1)} pages on ${toIso(toDay(day) + peak)}).`);
+    }
+    let week = 0, blocked = null;
+    for (let i = 0; i < mushaf.n; i++) if (st.scheduled[i] && st.added[i] >= toDay(day) - 6) week += mushaf.lengths[i];
+    week /= lpp();
+    const freshPages = freshLines / lpp(), cap = cfg.new_pages_per_week_cap;
+    if (cap && week + freshPages > cap + 1e-9) blocked = `Adding this would make ${(week + freshPages).toFixed(1)} new pages in 7 days; your cap is ${g(cap)} (change it in Settings).`;
+    if (!fresh.length) blocked = paused ? 'The ayahs here that are not in the schedule are paused; resume them instead.' : 'Every ayah in this selection is already in the schedule.';
+    const pages = [];
+    for (let pg = mushaf.page[a - 1]; pg <= mushaf.page[b - 1]; pg++) {
+      const info = mushaf.pageInfo(pg);
+      info.ayahs = [];
+      for (let id = info.first_ayah; id <= info.last_ayah; id++) info.ayahs.push({ id, rects: mushaf.rects[id - 1], in_schedule: !!st.scheduled[id - 1], selected: a <= id && id <= b });
+      pages.push(info);
+    }
+    const ayahs = [];
+    for (let id = a; id <= b; id++) ayahs.push({ id, ref: mushaf.ref(id), page: mushaf.page[id - 1], in_schedule: !!st.scheduled[id - 1] });
+    return {
+      start: mushaf.brief(a), end: mushaf.brief(b), ayahs, new_count: fresh.length, already, paused, new_pages: round(freshPages, 2), pages,
+      forecast: dated(base, day).map((f, k) => ({ date: f.date, current: f.pages, with_new: round(withNew[k], 2) })),
+      budget_pages: budget, added_last_7_days: round(week, 2), cap, warnings, blocked,
+    };
+  }
+  function add(sel, day) {
+    const p = addPreview(sel, day);
+    if (p.blocked) throw new UserError(p.blocked);
+    return { passage_id: `add.${log.append('newadd', { day, start: p.start.id, end: p.end.id }).id}` };
+  }
+  function changeSchedule(body) {
+    const [a, b] = mushaf.range(body), st = state(), { action } = body;
+    if (!['pause', 'resume', 'remove'].includes(action)) throw new UserError('choose pause, resume or remove');
+    let ayahs = 0;
+    for (let i = a - 1; i < b; i++) ayahs += action === 'resume' ? st.paused[i] : st.scheduled[i] || (action === 'remove' && st.paused[i]) ? 1 : 0;
+    if (!ayahs) throw new UserError(action === 'resume' ? 'none of these ayahs are paused' : 'none of these ayahs are in the schedule');
+    const open = () => [...state().passages.values()].filter(p => p.status === 'open').length, before = open();
+    log.append('schedule', { action, start: a, end: b });
+    return { action, ayahs, dropped_passages: before - open() };
+  }
+
+  // -------------------------------------------------------- progress and reports
+  function progress(day) {
+    const st = state(), d = toDay(day), { snap, sched } = st, R = new Float64Array(mushaf.n);
+    for (let i = 0; i < mushaf.n; i++) if (snap.scheduled[i]) R[i] = sched.recall(snap.s[i], d - snap.last[i]);
+    const over = (a, b) => {
+      let on = 0, all = 0, r = 0, due = 0, count = 0;
+      for (let i = a - 1; i < b; i++) {
+        const l = mushaf.lengths[i];
+        all += l;
+        if (snap.scheduled[i]) { on += l; r += R[i] * l; count++; if (snap.due[i] <= d) due++; }
+      }
+      return { on, all, r: on ? round(r / on, 4) : null, due, count };
+    };
+    const pages = [...mushaf.span].map(([page, [a, b]]) => { const x = over(a, b); return { page, r: x.r, share: x.on ? round(x.on / x.all, 3) : 0, due: x.due > 0 }; });
+    const surahs = mushaf.surahs.map(s => ({ s, x: over(s.first_ayah, s.first_ayah + s.ayahs - 1) })).filter(({ x }) => x.on)
+      .map(({ s, x }) => ({ surah: s.id, name: s.name, r: x.r, pages: round(x.on / lpp(), 2), due_ayahs: x.due, ayahs: x.count, of: s.ayahs }));
+    const all = over(1, mushaf.n), recent = st.reviews.filter(r => !r.first && r.day > d - 30);
+    return {
+      date: day, pages, juz_start_pages: mushaf.juz.map(([s, a]) => mushaf.page[mushaf.id(s, a) - 1]),
+      weakest_surahs: surahs.sort((a, b) => a.r - b.r).slice(0, 10), pages_in_schedule: round(all.on / lpp(), 1), ayahs_in_schedule: all.count,
+      mean_r: all.r, backlog_pages: round(backlog(day), 2), reviews_30d: recent.length,
+      pass_rate_30d: recent.length ? round(recent.filter(r => r.rating > AGAIN).length / recent.length, 4) : null,
+      desired_retention: st.cfg.desired_retention,
+    };
+  }
+  function calibration() {
+    const { cfg, reviews } = state(), used = reviews.filter(r => r.predicted !== null && r.elapsed >= 1), edges = [0];
+    for (let k = 0; cfg.calibration_min_r + k * cfg.calibration_bin_width <= 1 + 1e-9; k++) edges.push(round(cfg.calibration_min_r + k * cfg.calibration_bin_width, 6));
+    if (edges.at(-1) < 1) edges.push(1);
+    const stat = list => {
+      if (!list.length) return { n: 0, mean_predicted: null, observed: null };
+      return { n: list.length, mean_predicted: round(list.reduce((t, r) => t + r.predicted, 0) / list.length, 4), observed: round(list.filter(r => r.rating > AGAIN).length / list.length, 4) };
+    };
+    const bins = edges.slice(0, -1).map((lo, k) => {
+      const hi = edges[k + 1];
+      return { lo, hi, label: lo === 0 ? `< ${hi.toFixed(2)}` : `${lo.toFixed(2)}-${hi.toFixed(2)}`, ...stat(used.filter(r => r.predicted >= lo && (hi >= 1 ? r.predicted <= hi : r.predicted < hi))) };
+    });
+    const overall = stat(used), clip = x => Math.min(Math.max(x, 1e-6), 1 - 1e-6);
+    overall.log_loss = used.length ? round(-used.reduce((t, r) => t + Math.log(r.rating > AGAIN ? clip(r.predicted) : 1 - clip(r.predicted)), 0) / used.length, 5) : null;
+    const gap = overall.observed - overall.mean_predicted;
+    const note = used.length < 100 || Math.abs(gap) <= 0.05 ? null : gap > 0
+      ? 'Observed pass rates sit well above predicted: either revision before reciting is leaking into the self-attempt grades, or the parameters need refitting.'
+      : 'Observed pass rates sit well below predicted: the parameters likely need refitting.';
+    return { bins, overall, note, parameters: cfg.fsrs_parameters ? 'fitted' : 'library default', fit_reviews: used.length,
+      min_reviews_for_refit: cfg.min_reviews_for_refit, fsrs_parameters: [...(cfg.fsrs_parameters || DEFAULT_PARAMETERS)] };
+  }
+
+  const RESCHEDULES = ['desired_retention', 'maximum_interval', 'fsrs_parameters', 'relearn_days'];
+  function putConfig(body) {
+    const clean = validate(body), before = state().cfg;
+    const changed = Object.keys(clean).filter(k => JSON.stringify(clean[k]) !== JSON.stringify(before[k])).sort();
+    if (changed.length) log.append('config', { changes: Object.fromEntries(changed.map(k => [k, clean[k]])) });
+    return { config: state().cfg, changed, rebuilt_cards: changed.some(k => RESCHEDULES.includes(k)) ? state().history.size : 0 };
+  }
+
+  return {
+    state,
+    day: dayNow,
+    // answers like the server does; throws UserError where the server answers 400
+    handle(path, { method = 'GET', body = {} } = {}) {
+      const url = new URL(path, 'http://x'), q = Object.fromEntries(url.searchParams), day = q.date || body.date || dayNow();
+      const [, , a, b, c] = url.pathname.split('/').map(decodeURIComponent), key = `${method} ${a}`;
+      if (key === 'GET meta') {
+        const cfg = state().cfg;
+        return { today: day, surahs: mushaf.surahs, first_page: mushaf.firstPage, last_page: mushaf.lastPage, juz_starts: mushaf.juz, config: cfg, lines_per_page: cfg.lines_per_page };
+      }
+      if (key === 'GET ayah') return mushaf.brief(mushaf.resolve(q.ref));
+      if (key === 'GET today') return todayView(day);
+      if (key === 'POST plan') return { planned: plan(day, !!body.extra) };
+      if (key === 'GET passages' && !c) return detail(b);
+      if (key === 'GET passages' && c === 'draft') { const p = passage(b); return { status: p.status, draft: p.status === 'open' ? p.draft : emptyDraft() }; }
+      if (key === 'PUT passages') {
+        const p = passage(b);
+        if (p.status !== 'open') throw new UserError('this passage is already submitted');
+        if (body.attempt && !['self', 'partner'].includes(body.attempt)) throw new UserError('attempt must be self or partner');
+        log.draft(b, body.attempt || 'partner', { ...(body.attempt ? { attempt: body.attempt, marks: body.marks || {} } : {}), ...(typeof body.partner_done === 'boolean' ? { partner_done: body.partner_done } : {}) });
+        // marks change nothing but this passage's draft, so there is no need to work everything out again
+        if (body.attempt) p.draft[body.attempt] = body.marks || {};
+        if (typeof body.partner_done === 'boolean') p.draft.partner_done = body.partner_done;
+        version = log.version;
+        return p.draft;
+      }
+      if (key === 'POST passages') {
+        if (c === 'submit') return submit(b, body, day);
+        if (c === 'correct') return correct(b, body);
+        if (c === 'undo') return undo(b);
+        if (c === 'drop') { if (passage(b).status !== 'open') throw new UserError('only open passages can be dropped'); log.append('drop', { pid: b }); return { ok: true }; }
+      }
+      if (key === 'GET add') return addPreview(q, day);
+      if (key === 'POST add') return add(body, day);
+      if (key === 'POST schedule') return changeSchedule(body);
+      if (key === 'GET progress') return progress(day);
+      if (key === 'GET config') return state().cfg;
+      if (key === 'PUT config') return putConfig(body);
+      if (key === 'GET reports') return calibration();
+      throw new UserError(`no such request: ${method} ${path}`);
+    },
+  };
+}

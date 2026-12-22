@@ -1,0 +1,110 @@
+// Daily planner and load forecast (hifz/planner.py). Works on `snap`, a snapshot of the cards:
+// {n, lengths, cum, pages, surahs, scheduled, s, last, due, relearning}
+import { EPS, bestWindow, runMinimums, stoppingPoints } from './picker.js';
+import { KeyedRandom } from './repeatable.js';
+import { GOOD, REVIEW, Scheduler } from './fsrs.js';
+
+const MICRO = 1e6;
+
+const drawBudget = (rng, cfg) => {
+  const total = cfg.budget_distribution.reduce((t, d) => t + d.p, 0);
+  return rng.choice(cfg.budget_distribution.map(d => d.pages), cfg.budget_distribution.map(d => d.p / total)) * cfg.lines_per_page;
+};
+// At least L_min + slack: an exact half page almost never falls on an ayah boundary.
+const effectiveBudget = (B, cfg) => Math.max(B, cfg.min_passage_lines + cfg.budget_slack_lines);
+
+// Weight of each ayah in millionths of a line (whole numbers, so sums and ties match on every device).
+export function weigh(snap, day, cfg, sched, rng) {
+  const w = new Float64Array(snap.n), must = new Uint8Array(snap.n);
+  const noise = cfg.weight_noise > 0 ? rng.normal(0, cfg.weight_noise, snap.n) : null;
+  for (let i = 0; i < snap.n; i++) {
+    if (!snap.scheduled[i]) continue;
+    const R = sched.recall(snap.s[i], day - snap.last[i]);
+    const target = Math.min(sched.recall(snap.s[i], Math.max(snap.due[i] - snap.last[i], 1)), 1 - 1e-6);
+    const due = snap.due[i];
+    must[i] = (snap.relearning[i] && due <= day) || (cfg.overdue_grace_days !== null && due < day - cfg.overdue_grace_days) ? 1 : 0;
+    let v = snap.lengths[i] * ((1 - R) / (1 - target) - cfg.theta);
+    if (must[i]) v += cfg.relearn_bonus;
+    if (noise) v += snap.lengths[i] * noise[i];
+    w[i] = Math.floor(v * MICRO + 0.5);
+  }
+  return { w, must };
+}
+
+export function planDay(snap, day, cfg, sched, rng, { taken = null, budgetLines = null, extra = false } = {}) {
+  const { w, must } = weigh(snap, day, cfg, sched, rng);
+  let remaining = budgetLines === null ? cfg.daily_budget_pages * cfg.lines_per_page : budgetLines;
+  const free = Uint8Array.from(snap.scheduled, (v, i) => (v && !(taken && taken[i]) ? 1 : 0));
+  const endOk = cfg.end_at_page_or_surah ? stoppingPoints(snap.pages, snap.surahs, snap.scheduled) : null;
+  const mins = runMinimums(snap.scheduled, snap.cum, cfg.min_passage_lines);
+  const ok = win => win && (extra || win.weight > 0);
+  const out = [];
+  while (remaining >= cfg.min_passage_lines - EPS) {
+    let B = Math.min(effectiveBudget(drawBudget(rng, cfg), cfg), remaining);
+    let win = bestWindow(w, snap.cum, free, B, mins, endOk);
+    if (!ok(win) && B < remaining) {  // e.g. a due ayah longer than the drawn budget
+      B = remaining;
+      win = bestWindow(w, snap.cum, free, B, mins, endOk);
+    }
+    if (!ok(win)) break;
+    out.push({ start: win.start, end: win.end, lines: win.lines, weight: win.weight / MICRO, budget: B });
+    free.fill(0, win.start, win.end + 1);
+    remaining -= win.lines;
+  }
+  return pickUpStranded(out, must, free, snap, w, remaining);
+}
+
+// A due Again just before a planned passage, with no page or surah end left to stop at, can't have a passage
+// of its own: start the next passage earlier instead, if the day's budget allows.
+function pickUpStranded(plan, must, free, snap, w, remaining) {
+  for (const p of [...plan].sort((a, b) => a.start - b.start)) {
+    let a = p.start, first = -1;
+    while (a > 0 && free[a - 1]) {
+      a--;
+      if (snap.cum[p.start] - snap.cum[a] > remaining + EPS) break;
+      if (must[a]) first = a;
+    }
+    if (first < 0) continue;
+    const extra = snap.cum[p.start] - snap.cum[first];
+    free.fill(0, first, p.start);
+    remaining -= extra;
+    p.start = first;
+    p.lines += extra;
+    p.budget = Math.max(p.budget, p.lines);
+    p.weight = 0;
+    for (let i = first; i <= p.end; i++) p.weight += w[i] / MICRO;
+  }
+  return plan;
+}
+
+// The day's passages within what is left of the budget; `runsToday` counts earlier plans for the day.
+export function planToday(snap, day, dayIso, cfg, { runsToday, taken, usedLines, extra }) {
+  const sched = new Scheduler(cfg), rng = new KeyedRandom(`${dayIso}:${runsToday}`);
+  const budgetLines = extra ? effectiveBudget(drawBudget(rng, cfg), cfg) : cfg.daily_budget_pages * cfg.lines_per_page - usedLines;
+  return planDay(snap, day, cfg, sched, rng, { taken, budgetLines: Math.max(budgetLines, 0), extra });
+}
+
+// Pages a day the planner would schedule with no daily cap if every review passed. `newAyahs` are added today with Good.
+export function forecast(snap0, cards0, day, cfg, days = cfg.forecast_days, newAyahs = []) {
+  const snap = { ...snap0 };
+  for (const k of ['scheduled', 's', 'last', 'due', 'relearning']) snap[k] = snap0[k].slice();
+  const sched = new Scheduler(cfg, { fuzz: false }), cards = cards0.slice();
+  const put = (i, c) => {
+    cards[i] = c; snap.scheduled[i] = 1; snap.s[i] = c.s; snap.last[i] = c.last; snap.due[i] = c.due;
+    snap.relearning[i] = c.state !== REVIEW ? 1 : 0;
+  };
+  for (const id of newAyahs) if (!snap.scheduled[id - 1]) put(id - 1, sched.review(null, GOOD, day, id));
+  const total = cfg.budget_distribution.reduce((t, d) => t + d.p, 0);
+  const mean = cfg.budget_distribution.reduce((t, d) => t + d.pages * d.p, 0) / total;
+  const fcfg = { ...cfg, budget_distribution: [{ pages: mean, p: 1 }], weight_noise: 0 };
+  const rng = new KeyedRandom('forecast'), load = [];
+  for (let k = 0; k < days; k++) {
+    let lines = 0;
+    for (const p of planDay(snap, day + k, fcfg, sched, rng, { budgetLines: 1e9 })) {
+      for (let i = p.start; i <= p.end; i++) put(i, sched.review(cards[i], GOOD, day + k, i + 1));
+      lines += p.lines;
+    }
+    load.push(lines / cfg.lines_per_page);
+  }
+  return load;
+}

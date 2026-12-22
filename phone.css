@@ -1,0 +1,20 @@
+/* On top of app.css (shared with the laptop app): the sync status, and a thumb-reachable bar on phones. */
+.pill { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--soft); text-decoration: none; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; }
+.pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+.pill.waiting::before { background: var(--hard); } .pill.problem::before { background: var(--again); }
+.pill.problem { color: var(--ink); border-color: var(--again); }
+.steps { padding-left: 22px; display: grid; gap: 16px; margin: 18px 0; } .steps li::marker { font-weight: 700; }
+.steps input { width: min(100%, 420px); }
+progress { width: min(100%, 420px); height: 10px; accent-color: var(--blue); }
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 12px 0; } dl.facts dt { color: var(--soft); } dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+@media (pointer: coarse) { input, select, button, .btn, .marks select, .marks input { font-size: 16px; min-height: 44px; } button.small, .btn.small { min-height: 40px; } .cell { width: 20px; height: 28px; } }
+@media (max-width: 700px) {
+  .top { padding-top: env(safe-area-inset-top); }
+  .top-inner { min-height: 46px; flex-wrap: nowrap; }
+  #nav { position: fixed; z-index: 11; left: 0; right: 0; bottom: 0; background: var(--bg); border-top: 1px solid var(--line); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: repeat(5, 1fr); gap: 2px; }
+  #nav a { text-align: center; font-size: 13px; padding: 11px 2px; border-radius: 10px; }
+  .wrap { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  #toast { bottom: calc(74px + env(safe-area-inset-bottom)); }
+  .page { width: 100%; }
+  .route { gap: 6px; } .route b { font-size: 15px; }
+}

@@ -1,0 +1,323 @@
+// Review: cue -> recite -> reveal the mushaf pages and mark errors (self, then optional partner) -> submit.
+import { api, fill, el, labelOf, META, toast } from '../util.js';
+import { cueView, pageView } from '../mushaf.js';
+
+const ORDER = ['good', 'hard', 'again'];
+const LABEL = { good: 'Good', hard: 'Hard', again: 'Again' };
+const ERRORS = [
+  ['', 'Type of error…'],
+  ['stuck', 'Got stuck, needed a prompt'],
+  ['skipped', 'Skipped words or ayahs'],
+  ['jump', 'Jumped to a similar verse'],
+];
+const RANK = { again: 1, hard: 2, good: 3 };
+const NAME = { 1: 'again', 2: 'hard', 3: 'good' };
+
+function validRef(s) {
+  const m = /^\s*(\d{1,3})\s*:\s*(\d{1,3})\s*$/.exec(s || '');
+  if (!m) return false;
+  const surah = META.surahs[+m[1] - 1];
+  return !!surah && +m[2] >= 1 && +m[2] <= surah.ayahs;
+}
+
+export async function render(root, pid) {
+  const d = await api(`/api/passages/${pid}`);
+  const st = {
+    stage: d.status === 'submitted' ? 'result' : d.status === 'dropped' ? 'dropped'
+      : (Object.keys(d.draft.self || {}).length || Object.keys(d.draft.partner || {}).length || d.draft.partner_done) ? 'grade' : 'recite',
+    attempt: 'self',
+    marks: { self: { ...(d.draft.self || {}) }, partner: { ...(d.draft.partner || {}) } },
+    partnerDone: !!d.draft.partner_done,
+  };
+  const token = root.dataset.review = String(Math.random());
+  const title = `${labelOf(d.start)} → ${d.end.surah}:${d.end.ayah}`;
+  const gradable = new Set(d.gradable);
+  const inPassage = new Set(d.pages.flatMap(p => p.ayahs.filter(a => a.in_passage).map(a => a.id)));
+  const groups = new Map();
+
+  // Marks are saved to the server per attempt, and other devices' marks are picked up while grading.
+  const waiting = { self: 0, partner: 0 };
+  const saveMarks = Object.fromEntries(['self', 'partner'].map(a => [a, () => {
+    if (st.correcting) return;
+    clearTimeout(waiting[a]);
+    waiting[a] = setTimeout(() => save(a), 400);
+  }]));
+  let savedEl;
+  async function save(attempt, extra = {}) {
+    if (st.correcting) return;
+    clearTimeout(waiting[attempt]);
+    try {
+      await api(`/api/passages/${pid}/draft`, { method: 'PUT', body: { attempt, marks: st.marks[attempt], ...extra } });
+      if (savedEl) savedEl.textContent = 'Marks saved; you can finish grading later.';
+      waiting[attempt] = 0;
+    } catch (e) { waiting[attempt] = 0; toast(e.message, 'error'); throw e; }
+  }
+  const quietly = p => p?.catch(() => {});
+
+  const here = () => location.hash === `#/review/${pid}` && root.dataset.review === token;
+  async function pickUpOtherDevices() {
+    if (!here() || st.stage !== 'grade' || st.correcting) return;
+    try {
+      const { status, draft } = await api(`/api/passages/${pid}/draft`);
+      if (!here() || st.stage !== 'grade') return;
+      if (status !== 'open') { render(root, pid); return; }
+      let changed = false;
+      for (const a of ['self', 'partner']) {
+        if (waiting[a] || JSON.stringify(draft[a]) === JSON.stringify(st.marks[a])) continue;
+        st.marks[a] = { ...draft[a] };
+        changed = true;
+      }
+      if (!waiting.partner && draft.partner_done !== st.partnerDone) { st.partnerDone = draft.partner_done; changed = true; }
+      if (changed) {
+        refreshOverlay();
+        if (!panelEl.contains(document.activeElement) || !document.activeElement.matches('input, select')) panel();
+      }
+    } catch { /* offline for a moment: try again on the next tick */ }
+    setTimeout(pickUpOtherDevices, 2500);
+  }
+
+  // ------------------------------------------------------------ stages
+  function recite() {
+    const isAdd = d.kind === 'add';
+    fill(root, 
+      el('h1', {}, isAdd ? 'Recite the new material' : 'Recite'),
+      el('p', { class: 'lede' }, isAdd
+        ? 'Recite the selection once from memory, then check it against the mushaf. That grade is each ayah’s first review.'
+        : 'Recite from memory alone first. That self-attempt is what measures retention, before any revision.'),
+      el('div', { class: 'cue-box' }, [
+        el('small', { class: 'muted' }, 'Cue: the ayah before your passage (not graded)'),
+        cueView(d.cue),
+        d.cue.kind === 'ayah' ? el('div', { class: 'muted' }, `${labelOf(d.cue.ayah)} · page ${d.cue.ayah.page}`) : null,
+      ]),
+      el('p', { class: 'stop' }, [
+        d.cue.kind === 'surah' ? `From the start of ${d.cue.name}, recite until ` : 'From the next ayah, recite until ',
+        el('b', {}, d.stop.text), d.stop.where ? ` (${d.stop.where})` : '',
+        el('br'), el('span', { class: 'muted' }, `about ${d.stop.length} · ${d.n_ayahs} ayahs, starting at ${d.start.surah}:${d.start.ayah} on page ${d.start.page}`),
+      ]),
+      el('div', { class: 'actions' }, [
+        el('button', { class: 'primary', onclick: () => { st.stage = 'grade'; draw(); } }, 'I have recited: check against the mushaf'),
+        el('a', { class: 'btn', href: '#/today' }, 'Back to Today'),
+      ]),
+    );
+  }
+
+  function classesFor(a, view) {
+    if (!a.in_passage) return [];
+    const cls = ['passage'];
+    if (view === 'result') {
+      const r = d.result?.[a.id];
+      if (r) cls.push(NAME[r.rating]); else cls.push('locked');
+      return cls;
+    }
+    if (!gradable.has(a.id)) return [...cls, 'locked'];
+    const m = st.marks[st.attempt][a.id];
+    if (m && m.grade !== 'good') cls.push(m.grade);
+    return cls;
+  }
+
+  function pagesView(view) {
+    groups.clear();
+    const wrap = el('div', { class: 'pages' });
+    for (const page of d.pages) {
+      const pv = pageView(page, {
+        focus: inPassage,
+        label: `p. ${page.page}`,
+        classes: a => classesFor(a, view),
+        tappable: a => view === 'grade' && a.in_passage && gradable.has(a.id),
+        onTap: view === 'grade' ? tap : null,
+      });
+      pv.querySelectorAll('.ay').forEach(g => groups.set(+g.dataset.id, g));
+      wrap.append(pv);
+    }
+    return wrap;
+  }
+
+  function refreshOverlay() {
+    for (const [id, g] of groups) {
+      const a = { id, in_passage: inPassage.has(id) };
+      const tap = a.in_passage && gradable.has(id);
+      g.setAttribute('class', ['ay', tap ? 'tap' : '', ...classesFor(a, 'grade')].join(' '));
+    }
+  }
+
+  function tap(id, g) {
+    const marks = st.marks[st.attempt];
+    const cur = marks[id]?.grade || 'good';
+    const next = ORDER[(ORDER.indexOf(cur) + 1) % 3];
+    if (next === 'good') delete marks[id];
+    else marks[id] = { grade: next, error: next === 'again' ? (marks[id]?.error || null) : null, jump: next === 'again' ? (marks[id]?.jump || null) : null };
+    if (st.attempt === 'partner' && !st.partnerDone) { st.partnerDone = true; quietly(save('partner', { partner_done: true })); }
+    else saveMarks[st.attempt]();
+    refreshOverlay();
+    g.classList.add('flash');
+    setTimeout(() => g.classList.remove('flash'), 250);
+    panel();
+  }
+
+  let panelEl;
+  function grade() {
+    panelEl = el('aside', { class: 'panel sticky' });
+    fill(root, 
+      el('h1', {}, title),
+      st.correcting ? el('p', { class: 'notice' }, 'Correcting a submitted passage. The original grades stay in your history.') : null,
+      el('p', { class: 'lede' }, 'Tap an ayah to cycle Good → Hard → Again. Anything you don’t tap stays Good, so a clean passage is one tap on Submit.'),
+      el('div', { class: 'review-grid' }, [pagesView('grade'), panelEl]),
+    );
+    panel();
+    if (!st.correcting) setTimeout(pickUpOtherDevices, 2500);
+  }
+
+  function tallyOf(marks) {
+    const t = { good: 0, hard: 0, again: 0 };
+    for (const id of gradable) t[marks[id]?.grade || 'good']++;
+    return t;
+  }
+
+  function finalTally() {
+    const t = { good: 0, hard: 0, again: 0 };
+    for (const id of gradable) {
+      const s = RANK[st.marks.self[id]?.grade || 'good'];
+      const p = st.partnerDone ? RANK[st.marks.partner[id]?.grade || 'good'] : 3;
+      t[NAME[Math.min(s, p)]]++;
+    }
+    return t;
+  }
+
+  function markItem(id, m) {
+    const a = d.pages.flatMap(p => p.ayahs).find(x => x.id === id);
+    const marks = st.marks[st.attempt];
+    const li = el('li', {}, [
+      el('div', { class: 'row' }, [
+        el('span', {}, `${a.surah}:${a.ayah}`),
+        el('span', { class: `tag ${m.grade}` }, LABEL[m.grade]),
+        el('button', { class: 'small', onclick: () => { delete marks[id]; saveMarks[st.attempt](); refreshOverlay(); panel(); } }, 'Clear'),
+      ]),
+    ]);
+    if (m.grade === 'again') {
+      const sel = el('select', { 'aria-label': `Error type for ${a.surah}:${a.ayah}` },
+        ERRORS.map(([v, l]) => el('option', { value: v, selected: (m.error || '') === v }, l)));
+      sel.addEventListener('change', () => { m.error = sel.value || null; if (m.error !== 'jump') m.jump = null; saveMarks[st.attempt](); panel(); });
+      li.append(sel);
+      if (m.error === 'jump') {
+        const inp = el('input', { placeholder: 'e.g. 7:117', value: m.jump || '', 'aria-label': 'Jumped to (surah:ayah, optional)' });
+        const note = el('small', { class: 'muted' }, 'Jumped to (surah:ayah), optional');
+        inp.addEventListener('input', () => {
+          const v = inp.value.trim();
+          m.jump = v || null;
+          note.textContent = !v ? 'Jumped to (surah:ayah), optional' : validRef(v) ? `→ ${META.surahs[+v.split(':')[0] - 1].name} ${v}` : 'Write it as surah:ayah';
+          saveMarks[st.attempt]();
+        });
+        li.append(el('div', { class: 'row' }, [inp, note]));
+      }
+    }
+    return li;
+  }
+
+  function panel() {
+    const marks = st.marks[st.attempt];
+    const t = tallyOf(marks);
+    const marked = [...gradable].filter(id => marks[id]);
+    const tabs = el('div', { class: 'tabs', role: 'tablist' }, [
+      el('button', { class: 'tab', role: 'tab', 'aria-selected': st.attempt === 'self', onclick: () => { st.attempt = 'self'; refreshOverlay(); panel(); } }, 'Self-attempt'),
+      d.partner_allowed ? el('button', { class: 'tab', role: 'tab', 'aria-selected': st.attempt === 'partner', onclick: () => { st.attempt = 'partner'; refreshOverlay(); panel(); } }, 'Partner') : null,
+    ]);
+    const intro = st.attempt === 'self'
+      ? el('p', { class: 'muted' }, 'You recited from memory alone; now check against the page and mark what went wrong.')
+      : el('div', {}, [
+        el('p', { class: 'muted' }, 'After revising, recite to a listener, who marks errors here (or on their phone).'),
+        (() => {
+          const cb = el('input', { type: 'checkbox', checked: st.partnerDone });
+          cb.addEventListener('change', () => { st.partnerDone = cb.checked; quietly(save('partner', { partner_done: cb.checked })); panel(); });
+          return el('label', { class: 'switch' }, [cb, 'Partner recitation done']);
+        })(),
+      ]);
+    const ft = finalTally();
+    const hasJumpGap = Object.values(st.marks.self).concat(st.partnerDone ? Object.values(st.marks.partner) : [])
+      .some(m => m.error === 'jump' && m.jump && !validRef(m.jump));
+    savedEl = el('div', { class: 'saved' });
+    fill(panelEl, 
+      tabs, intro,
+      el('div', {}, [el('h3', {}, st.attempt === 'self' ? 'This attempt' : 'Partner attempt'),
+        el('div', { class: 'tally' }, [
+          el('div', {}, [el('b', {}, t.good), el('span', {}, 'Good')]),
+          el('div', {}, [el('b', {}, t.hard), el('span', {}, 'Hard')]),
+          el('div', {}, [el('b', {}, t.again), el('span', {}, 'Again')]),
+        ])]),
+      el('div', {}, [el('h3', {}, 'Marked'),
+        marked.length ? el('ul', { class: 'marks' }, marked.map(id => markItem(id, marks[id]))) : el('p', { class: 'muted' }, 'Nothing marked.')]),
+      el('details', {}, [el('summary', {}, 'How to grade'), el('ul', { class: 'help' }, [
+        el('li', {}, [el('b', {}, 'Again: '), 'got stuck and needed a prompt; skipped words or ayahs; jumped to a similar verse.']),
+        el('li', {}, [el('b', {}, 'Hard: '), 'noticeable hesitation; self-correction; a harakat or minor pronunciation slip.']),
+        el('li', {}, 'Getting stuck at the start of an ayah counts on that ayah, not the one before.'),
+        el('li', {}, 'The final grade is the worse of the two attempts.'),
+      ])]),
+      el('div', {}, [
+        el('p', {}, [el('b', {}, 'Final: '), `${ft.good} Good, ${ft.hard} Hard, ${ft.again} Again`,
+          (st.partnerDone || !d.partner_allowed) ? '' : el('span', { class: 'muted' }, ' (no partner attempt)')]),
+        hasJumpGap ? el('p', { class: 'notice block' }, 'Fix the jump target (surah:ayah) or clear it before submitting.') : null,
+        el('button', { class: 'primary', disabled: hasJumpGap, onclick: submit }, st.correcting ? 'Save correction' : ft.again || ft.hard ? 'Submit grades' : 'Submit: all Good'),
+        st.correcting ? el('button', { onclick: () => render(root, pid) }, 'Cancel') : null,
+        savedEl,
+      ]),
+    );
+  }
+
+  async function submit(e) {
+    e.target.disabled = true;
+    try {
+      if (st.correcting) {
+        const c = await api(`/api/passages/${pid}/correct`, { method: 'POST', body: { self: st.marks.self, partner: st.partnerDone ? st.marks.partner : null } });
+        toast(c.changed ? `Corrected ${c.changed} ayah${c.changed === 1 ? '' : 's'}` : 'Nothing changed');
+        render(root, pid);
+        return;
+      }
+      // save anything still waiting, then submit what the server holds: it has the partner's marks too
+      for (const a of ['self', 'partner']) if (waiting[a]) await save(a);
+      const r = await api(`/api/passages/${pid}/submit`, { method: 'POST', body: {} });
+      toast(`Submitted: ${r.tally.good} Good, ${r.tally.hard} Hard, ${r.tally.again} Again`);
+      const today = await api('/api/today');
+      const next = today.passages.find(p => p.status === 'open' && p.id !== pid);
+      location.hash = next ? `#/review/${next.id}` : '#/today';
+    } catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
+  }
+
+  function result() {
+    const t = { good: 0, hard: 0, again: 0 };
+    for (const r of Object.values(d.result || {})) t[NAME[r.rating]]++;
+    const lapses = Object.entries(d.result || {}).filter(([, r]) => r.rating < 3);
+    fill(root, 
+      el('h1', {}, title),
+      el('p', { class: 'lede' }, `Submitted${d.corrected ? ' and corrected' : ''}: ${t.good} Good, ${t.hard} Hard, ${t.again} Again.`),
+      lapses.length ? el('div', { class: 'table-wrap' }, el('table', {}, [
+        el('thead', {}, el('tr', {}, ['Ayah', 'Final', 'Self', 'Partner', 'Error', 'Jumped to'].map(h => el('th', {}, h)))),
+        el('tbody', {}, lapses.map(([id, r]) => {
+          const a = d.pages.flatMap(p => p.ayahs).find(x => x.id === +id);
+          return el('tr', {}, [`${a.surah}:${a.ayah}`, LABEL[NAME[r.rating]], LABEL[NAME[r.self]], r.partner ? LABEL[NAME[r.partner]] : '—', r.error || '—', r.jump || '—'].map(v => el('td', {}, v)));
+        })),
+      ])) : null,
+      el('div', { class: 'actions' }, [
+        el('a', { class: 'btn', href: '#/today' }, 'Back to Today'),
+        el('button', { onclick: () => {
+          Object.assign(st, { stage: 'grade', correcting: true, attempt: 'self', partnerDone: d.marks.partner_done,
+            marks: { self: structuredClone(d.marks.self), partner: structuredClone(d.marks.partner) } });
+          draw();
+        } }, 'Correct grades'),
+        el('button', { onclick: async () => {
+          if (!confirm('Take back this submission? The passage opens again and its ayahs go back to how they were. The entries stay in your history, marked as undone.')) return;
+          try { await api(`/api/passages/${pid}/undo`, { method: 'POST' }); toast('Submission undone'); render(root, pid); }
+          catch (e) { toast(e.message, 'error'); }
+        } }, 'Undo submission'),
+      ]),
+      pagesView('result'),
+    );
+  }
+
+  function draw() {
+    if (st.stage === 'recite') recite();
+    else if (st.stage === 'grade') grade();
+    else if (st.stage === 'result') result();
+    else fill(root, el('h1', {}, title), el('p', { class: 'lede' }, 'This passage was dropped.'), el('a', { class: 'btn', href: '#/today' }, 'Back to Today'));
+    window.scrollTo(0, 0);
+  }
+  draw();
+}
