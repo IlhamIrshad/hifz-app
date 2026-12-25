@@ -1,5 +1,6 @@
 import { api, fill, el, fmtDate, fmtPages, labelOf, toast } from '../util.js';
 import { loadColumns } from '../charts.js';
+import { canRecord, tidy } from '../recorder.js';
 
 const KIND = { review: 'Review', extra: 'Extra', add: 'New material' };
 
@@ -48,6 +49,7 @@ export async function render(root) {
   const reload = () => render(root);
   const t = await api('/api/today');
   const open = t.passages.filter(p => p.status === 'open');
+  if (canRecord()) tidy(open.map(p => p.id)).catch(() => {});
   const remaining = t.budget_pages - t.planned_pages;
   const plan = async extra => {
     try {

@@ -137,6 +137,27 @@ label.field > span { color: var(--ink); font-weight: 600; font-size: 15px; }
 .switch { display: flex; gap: 8px; align-items: center; font-size: 15px; }
 .saved { font-size: 13px; color: var(--soft); min-height: 1.2em; }
 
+/* recording */
+.record { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin: 14px 0; display: grid; gap: 8px; justify-items: start; }
+.record p { margin: 0; max-width: 60ch; }
+.record .row { display: flex; align-items: center; gap: 10px; width: 100%; }
+.record .row button { margin-left: auto; }
+.record .time, .player .time { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rec-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--again); flex: none; }
+.rec-dot.on { animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot.on { animation: none; } }
+.level { flex: 1; max-width: 160px; height: 8px; border-radius: 4px; background: var(--panel); overflow: hidden; }
+.level i { display: block; height: 100%; background: var(--good); transform: scaleX(0); transform-origin: left; transition: transform 0.1s linear; }
+.player { position: sticky; bottom: 12px; z-index: 5; margin-top: 16px; display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14); }
+.player button { padding-inline: 10px; justify-content: center; white-space: nowrap; }
+.player .primary { min-width: 68px; }
+.player input[type=range] { flex: 1; min-width: 40px; padding: 0; border: 0; accent-color: var(--blue); }
+.player .time { font-size: 14px; color: var(--soft); }
+.player audio { display: none; }
+@media (min-width: 900px) { .player { width: calc(100% - 382px); } }
+body:has(.player) #toast { bottom: 90px; }
+
 /* add */
 .picker-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
 .thumbs { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }

@@ -1,6 +1,8 @@
 // Review: cue -> recite -> reveal the mushaf pages and mark errors (self, then optional partner) -> submit.
 import { api, fill, el, labelOf, META, toast } from '../util.js';
+import { hush, player, recordBox } from '../listen.js';
 import { cueView, pageView } from '../mushaf.js';
+import { erase } from '../recorder.js';
 
 const ORDER = ['good', 'hard', 'again'];
 const LABEL = { good: 'Good', hard: 'Hard', again: 'Again' };
@@ -21,7 +23,10 @@ function validRef(s) {
 }
 
 export async function render(root, pid) {
+  const at = location.hash;
+  await hush();
   const d = await api(`/api/passages/${pid}`);
+  const span = `${d.start.surah}:${d.start.ayah}-${d.end.surah}:${d.end.ayah}`;
   const st = {
     stage: d.status === 'submitted' ? 'result' : d.status === 'dropped' ? 'dropped'
       : (Object.keys(d.draft.self || {}).length || Object.keys(d.draft.partner || {}).length || d.draft.partner_done) ? 'grade' : 'recite',
@@ -54,7 +59,7 @@ export async function render(root, pid) {
   }
   const quietly = p => p?.catch(() => {});
 
-  const here = () => location.hash === `#/review/${pid}` && root.dataset.review === token;
+  const here = () => location.hash === at && root.dataset.review === token;
   async function pickUpOtherDevices() {
     if (!here() || st.stage !== 'grade' || st.correcting) return;
     try {
@@ -77,8 +82,13 @@ export async function render(root, pid) {
   }
 
   // ------------------------------------------------------------ stages
-  function recite() {
+  async function recite() {
     const isAdd = d.kind === 'add';
+    const check = el('button', { class: 'primary', onclick: async () => { check.disabled = true; await rec.finish(); st.stage = 'grade'; draw(); } });
+    const rec = await recordBox(pid, span, state => {
+      check.textContent = { none: 'I have recited: check against the mushaf', recording: 'Stop and check against the mushaf', saved: 'Check against the mushaf' }[state];
+    });
+    if (!here()) return;
     fill(root, 
       el('h1', {}, isAdd ? 'Recite the new material' : 'Recite'),
       el('p', { class: 'lede' }, isAdd
@@ -94,10 +104,8 @@ export async function render(root, pid) {
         el('b', {}, d.stop.text), d.stop.where ? ` (${d.stop.where})` : '',
         el('br'), el('span', { class: 'muted' }, `about ${d.stop.length} · ${d.n_ayahs} ayahs, starting at ${d.start.surah}:${d.start.ayah} on page ${d.start.page}`),
       ]),
-      el('div', { class: 'actions' }, [
-        el('button', { class: 'primary', onclick: () => { st.stage = 'grade'; draw(); } }, 'I have recited: check against the mushaf'),
-        el('a', { class: 'btn', href: '#/today' }, 'Back to Today'),
-      ]),
+      rec.box,
+      el('div', { class: 'actions' }, [check, el('a', { class: 'btn', href: '#/today' }, 'Back to Today')]),
     );
   }
 
@@ -164,7 +172,9 @@ export async function render(root, pid) {
       el('div', { class: 'review-grid' }, [pagesView('grade'), panelEl]),
     );
     panel();
-    if (!st.correcting) setTimeout(pickUpOtherDevices, 2500);
+    if (st.correcting) return;
+    setTimeout(pickUpOtherDevices, 2500);
+    player(pid, span).then(p => { if (p && here() && st.stage === 'grade') { st.player = p; root.append(p.bar); panel(); } });
   }
 
   function tallyOf(marks) {
@@ -222,7 +232,9 @@ export async function render(root, pid) {
       d.partner_allowed ? el('button', { class: 'tab', role: 'tab', 'aria-selected': st.attempt === 'partner', onclick: () => { st.attempt = 'partner'; refreshOverlay(); panel(); } }, 'Partner') : null,
     ]);
     const intro = st.attempt === 'self'
-      ? el('p', { class: 'muted' }, 'You recited from memory alone; now check against the page and mark what went wrong.')
+      ? el('p', { class: 'muted' }, st.player
+        ? `Play your recording and follow every word on the page. Tap an ayah when you hear a slip.${st.player.silent ? ' It may be silent, so play a few seconds first to check.' : ''}`
+        : 'You recited from memory alone; now check against the page and mark what went wrong.')
       : el('div', {}, [
         el('p', { class: 'muted' }, 'After revising, recite to a listener, who marks errors here (or on their phone).'),
         (() => {
@@ -248,6 +260,7 @@ export async function render(root, pid) {
       el('details', {}, [el('summary', {}, 'How to grade'), el('ul', { class: 'help' }, [
         el('li', {}, [el('b', {}, 'Again: '), 'got stuck and needed a prompt; skipped words or ayahs; jumped to a similar verse.']),
         el('li', {}, [el('b', {}, 'Hard: '), 'noticeable hesitation; self-correction; a harakat or minor pronunciation slip.']),
+        st.player ? el('li', {}, 'Not sure after replaying it? Mark it Hard.') : null,
         el('li', {}, 'Getting stuck at the start of an ayah counts on that ayah, not the one before.'),
         el('li', {}, 'The final grade is the worse of the two attempts.'),
       ])]),
@@ -263,6 +276,7 @@ export async function render(root, pid) {
   }
 
   async function submit(e) {
+    if (st.player && !st.player.played && !st.player.silent && !confirm('You haven’t played your recording yet. Submit anyway? Submitting deletes the recording.')) return;
     e.target.disabled = true;
     try {
       if (st.correcting) {
@@ -274,6 +288,7 @@ export async function render(root, pid) {
       // save anything still waiting, then submit what the server holds: it has the partner's marks too
       for (const a of ['self', 'partner']) if (waiting[a]) await save(a);
       const r = await api(`/api/passages/${pid}/submit`, { method: 'POST', body: {} });
+      await erase(pid).catch(() => {});
       toast(`Submitted: ${r.tally.good} Good, ${r.tally.hard} Hard, ${r.tally.again} Again`);
       const today = await api('/api/today');
       const next = today.passages.find(p => p.status === 'open' && p.id !== pid);
