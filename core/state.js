@@ -6,6 +6,7 @@
 //
 //   plan      {day, run, extra, items: [[start, end, budgetPages, weight]]}   the passages planned for a day
 //   newadd    {day, start, end}                                              new material about to be recited
+//   pick      {day, start, end}                                              a stretch chosen to recite that day
 //   draft     {pid, attempt, marks, partner_done}                            marks before submitting (latest wins)
 //   submit    {pid, kind, date, start, end, day, self, partner}              a graded passage
 //   correct   {target, self, partner}  /  undo {target, day}                 of a submit event
@@ -74,6 +75,9 @@ export function buildState(mushaf, events) {
       }
     } else if (e.type === 'newadd') {
       passages.set(`add.${e.id}`, { id: `add.${e.id}`, date: e.day, kind: 'add', status: 'open', start: e.start, end: e.end, budget: null, weight: null, order, draft: emptyDraft() });
+    } else if (e.type === 'pick') {
+      const pid = `pick.${e.id}`;
+      passages.set(pid, { id: pid, date: e.day, kind: 'extra', picked: true, status: 'open', start: e.start, end: e.end, budget: null, weight: null, order, draft: emptyDraft() });
     } else if (e.type === 'draft') {
       const p = passages.get(e.pid);
       if (p?.status !== 'open') continue;

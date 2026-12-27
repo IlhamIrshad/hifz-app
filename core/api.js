@@ -4,6 +4,7 @@ import { toDay, toIso, todayIso } from './days.js';
 import { forecast, planToday } from './planner.js';
 import { AGAIN, DEFAULT_PARAMETERS } from './fsrs.js';
 import { GRADE, NAME, buildState, combine, emptyDraft, planPid } from './state.js';
+import { overview, place, scheduledRuns } from './insights.js';
 import { finishFacts, pagesText, slipsIn, streak } from './streak.js';
 
 const round = (x, d) => { const k = 10 ** d; return Math.round((x + Number.EPSILON) * k) / k; };
@@ -73,11 +74,12 @@ export function createApi(mushaf, log, { today = null } = {}) {
   }
 
   // -------------------------------------------------------------- planning
+  const lapsed = (p, day) => p.picked && p.status === 'open' && p.date !== day;  // chosen on an earlier day and never recited
   function takenAndUsed(day) {
     const taken = new Uint8Array(mushaf.n);
     let used = 0;
     for (const p of state().passages.values()) {
-      if (p.status === 'dropped' || !(p.date === day || p.status === 'open')) continue;
+      if (p.status === 'dropped' || lapsed(p, day) || !(p.date === day || p.status === 'open')) continue;
       taken.fill(1, p.start - 1, p.end);
       if (p.kind === 'review' && p.status !== 'covered') used += linesOf(p);
     }
@@ -88,6 +90,13 @@ export function createApi(mushaf, log, { today = null } = {}) {
     const items = planToday(st.snap, toDay(day), day, st.cfg, { runsToday: run, taken, usedLines: used, extra });
     log.append('plan', { day, run, extra, items: items.map(p => [p.start + 1, p.end + 1, p.budget / st.cfg.lines_per_page, p.weight]) });
     return items.map(p => planPid(day, p.start + 1, p.end + 1));
+  }
+  // Recite a page, surah or range of your own choosing: whatever of it is in the schedule.
+  function pick(sel, day) {
+    const [a, b] = mushaf.range(sel), runs = scheduledRuns(state(), a, b);
+    if (!runs.length) throw new UserError('Nothing here is in your schedule yet. Add it first.');
+    const ids = runs.map(([start, end]) => [...state().passages.values()].find(p => p.status === 'open' && !lapsed(p, day) && p.kind !== 'add' && p.start === start && p.end === end)?.id ?? `pick.${log.append('pick', { day, start, end }).id}`);
+    return { passage_id: ids[0], passages: ids };
   }
   function backlog(day) {
     const { snap } = state(), { taken } = takenAndUsed(day), d = toDay(day);
@@ -106,7 +115,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
   function todayView(day) {
     if (!state().planned.has(day)) plan(day, false);
     const st = state(), late = p => (p.status === 'submitted' ? 1 : 0);
-    const rows = [...st.passages.values()].filter(p => p.status !== 'dropped' && p.status !== 'covered' && (p.date === day || (p.status === 'open' && p.date < day)))
+    const rows = [...st.passages.values()].filter(p => p.status !== 'dropped' && p.status !== 'covered' && !lapsed(p, day) && (p.date === day || (p.status === 'open' && p.date < day)))
       .sort((a, b) => late(a) - late(b) || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) || a.order - b.order);
     return {
       date: day, passages: rows.map(summary), budget_pages: st.cfg.daily_budget_pages,
@@ -297,6 +306,10 @@ export function createApi(mushaf, log, { today = null } = {}) {
       if (key === 'GET today') return todayView(day);
       if (key === 'GET home') return home(day);
       if (key === 'GET passages' && c === 'finish') return finish(b, day);
+      if (key === 'GET overview') return overview(state(), mushaf, day);
+      if (key === 'GET page') { mushaf.pageInfo(+b); return place(state(), mushaf, day, { page: +b }); }
+      if (key === 'GET surah') { mushaf.id(+b, 1); return place(state(), mushaf, day, { surah: +b }); }
+      if (key === 'POST recite') return pick(body, day);
       if (key === 'POST break') {
         if (typeof body.on !== 'boolean') throw new UserError('say whether the break is on');
         if (streak(state(), day).on_break !== body.on) log.append('break', { on: body.on, day });

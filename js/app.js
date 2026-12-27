@@ -3,8 +3,10 @@ import { after, readyOffline, switchTo, watchForUpdates } from './offline.js';
 import { keepUp, tidyNotices } from './remind.js';
 import { countPages, device, downloadPages, fetchPage, installed, isApple, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
 
-const FILES = { today: 'home', settings: 'preferences' };
-const VIEWS = Object.fromEntries(['today', 'review', 'done', 'add', 'progress', 'reports', 'settings', 'sync'].map(v => [v, () => import(`./views/${FILES[v] || v}.js`)]));
+const FILES = { today: 'home', settings: 'preferences', progress: 'overview', page: 'place', surah: 'place' };
+const UNDER = { review: 'today', done: 'today', page: 'progress', surah: 'progress', reports: 'progress' };  // which button lights up
+const NAMED = new Set(['review', 'done', 'page', 'surah']);  // screens about one thing: #/page/603
+const VIEWS = Object.fromEntries(['today', 'review', 'done', 'add', 'progress', 'page', 'surah', 'reports', 'settings', 'sync'].map(v => [v, async () => { const m = await import(`./views/${FILES[v] || v}.js`); return m[v] || m; }]));
 const root = document.getElementById('view');
 let shown = null, shownDay = null, turn = 0;
 
@@ -16,11 +18,11 @@ async function route() {
   // Each screen is drawn in a box of its own, so one that is slow to draw can't end up on top of a newer one.
   const mine = ++turn, box = el('div', { hidden: true });
   root.append(box);
-  document.querySelectorAll('#nav a').forEach(a => { if (a.dataset.r === (view === 'review' || view === 'done' ? 'today' : view)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  document.querySelectorAll('#nav a').forEach(a => { if (a.dataset.r === (UNDER[view] || view)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   try {
     const mod = await VIEWS[view]();
     if (device.api) { await loadMeta(); shownDay = device.api.day(); }
-    await mod.render(box, view === 'review' || view === 'done' ? decodeURIComponent(arg || '') : new URLSearchParams(qs || ''));
+    await mod.render(box, NAMED.has(view) ? decodeURIComponent(arg || '') : new URLSearchParams(qs || ''));
   } catch (e) {
     console.error(e);
     fill(box, el('h1', {}, 'That didn’t work'), el('p', { class: 'notice block' }, e.message), el('a', { class: 'btn', href: '#/today' }, 'Back to Today'));

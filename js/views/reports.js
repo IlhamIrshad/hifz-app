@@ -17,7 +17,7 @@ function chart(bins) {
 
 export async function render(root) {
   const t = await api('/api/reports/calibration'), o = t.overall, rows = t.bins.filter(b => b.n);
-  fill(root, el('h1', {}, 'Reports'),
+  fill(root, el('p', { class: 'crumbs' }, el('a', { href: '#/progress' }, '‹ Progress')), el('h1', {}, 'How accurate the predictions are'),
     el('p', { class: 'lede' }, 'Each review is grouped by the strength predicted for that ayah beforehand, and compared with how often it actually passed (Hard and Good count as passes). Points on the dashed line mean the predictions are right.'),
     el('div', { class: 'tiles' }, [tile('Reviews used', o.n.toLocaleString()), tile('Predicted', pct(o.mean_predicted)), tile('Passed', pct(o.observed)), tile('Memory model', t.parameters === 'fitted' ? 'Fitted to you' : 'Standard')]),
     t.note ? el('p', { class: 'notice' }, t.note) : null,

@@ -34,6 +34,7 @@ export function streak(st, today) {
     days: run, done, longest, rest_days: rest, on_break: !!onBreak, break_since: onBreak,
     to_next_rest: cfg.rest_day_every && rest < cfg.rest_days_max ? cfg.rest_day_every - run % cfg.rest_day_every : null,
     rest_name: ever ? 'next' : 'first', earned_rest: done && earned, record: done && before > 0 && run === before + 1, covered: marks.get(now - 1) === 'rest',
+    marks: Object.fromEntries([...marks].map(([d, s]) => [toIso(d), s])),
     week: Array.from({ length: 7 }, (_, i) => ({ date: toIso(monday + i), today: monday + i === now, state: marks.get(monday + i) || (monday + i < now ? 'before' : 'ahead') })),
   };
 }
@@ -45,7 +46,7 @@ export function slipsIn(st, start, end) {
   return out;
 }
 
-const juzes = mushaf => mushaf.juz.map(([a, b]) => mushaf.id(a, b)).map((a, i, all) => [i + 1, a, (all[i + 1] ?? mushaf.n + 1) - 1]);
+export const juzes = mushaf => mushaf.juz.map(([a, b]) => mushaf.id(a, b)).map((a, i, all) => [i + 1, a, (all[i + 1] ?? mushaf.n + 1) - 1]);
 const juzOf = (mushaf, id) => juzes(mushaf).find(([, a, b]) => a <= id && id <= b);
 const list = refs => (refs.length < 2 ? refs.join('') : refs.length <= 4 ? `${refs.slice(0, -1).join(', ')} and ${refs.at(-1)}` : `${refs.slice(0, 3).join(', ')} and ${refs.length - 3} more`);
 
