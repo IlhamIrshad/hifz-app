@@ -18,19 +18,20 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 
 export class GitHubSync {
   // memory: {etag, tree: {path: sha}, read: {path: sha}, sent: {path: {text, sha}}} kept between runs
-  constructor({ owner, repo, key, base = 'https://api.github.com', fetch = globalThis.fetch.bind(globalThis), memory = {}, wait = pause }) {
-    Object.assign(this, { owner, repo, key, base, fetch, wait });
+  constructor({ owner, repo, key, base = 'https://api.github.com', fetch = globalThis.fetch.bind(globalThis), memory = {}, wait = pause, patience = 20000 }) {
+    Object.assign(this, { owner, repo, key, base, fetch, wait, patience });
     this.memory = { etag: null, tree: {}, read: {}, sent: {}, ...memory };
   }
 
   async #call(path, { method = 'GET', accept = JSON_TYPE, body, etag, allow = [] } = {}) {
     let res;
+    const giveUp = new AbortController(), timer = setTimeout(() => giveUp.abort(), this.patience);  // signal but no data: no answer ever comes
     try {
       res = await this.fetch(`${this.base}/repos/${this.owner}/${this.repo}${path}`, {
-        method, cache: 'no-store', body: body && JSON.stringify(body),
+        method, cache: 'no-store', signal: giveUp.signal, body: body && JSON.stringify(body),
         headers: { Accept: accept, Authorization: `Bearer ${this.key}`, 'X-GitHub-Api-Version': '2022-11-28', ...(etag ? { 'If-None-Match': etag } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       });
-    } catch { throw new SyncError('offline', 'No internet connection'); }
+    } catch { throw new SyncError('offline', 'No internet connection'); } finally { clearTimeout(timer); }
     if (res.ok || allow.includes(res.status)) return res;
     if (res.status === 401) throw new SyncError('key', 'GitHub did not accept the access key. It may have expired: paste a new one.');
     if (res.status === 404) throw new SyncError('missing', `This key can't open ${this.owner}/${this.repo}. Check that it was given access to that repository.`);

@@ -1,4 +1,5 @@
 import { el, fill, loadMeta, toast } from './util.js';
+import { after, readyOffline } from './offline.js';
 import { countPages, device, downloadPages, fetchPage, installed, isApple, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
 
 const VIEWS = Object.fromEntries(['today', 'review', 'add', 'progress', 'reports', 'settings', 'sync'].map(v => [v, () => import(`./views/${v}.js`)]));
@@ -37,24 +38,11 @@ document.addEventListener('error', async e => {
   catch { toast(`Page ${+m[1]} isn’t on this device yet; it needs internet once.`, 'error'); }
 }, true);
 
-async function startServiceWorker() {
-  if (!('serviceWorker' in navigator)) return;
-  const reg = await navigator.serviceWorker.register('sw.js');
-  if (reg.waiting && navigator.serviceWorker.controller) {  // an update downloaded last time: switch to it now, before anything is open
-    const switched = new Promise(ok => navigator.serviceWorker.addEventListener('controllerchange', ok, { once: true }));
-    reg.waiting.postMessage('use-new-version');
-    await Promise.race([switched, new Promise(ok => setTimeout(ok, 3000))]);
-    if (!sessionStorage.updated) { sessionStorage.updated = '1'; location.reload(); await new Promise(() => {}); }
-  }
-  delete sessionStorage.updated;
-  if (!navigator.serviceWorker.controller) await Promise.race([new Promise(ok => navigator.serviceWorker.addEventListener('controllerchange', ok, { once: true })), new Promise(ok => setTimeout(ok, 4000))]);
-}
-
 onStatus(showStatus);
-await startServiceWorker().catch(e => console.warn('offline support unavailable', e));
+if ('serviceWorker' in navigator) await Promise.race([after(6000), readyOffline(navigator.serviceWorker, { memory: sessionStorage, reload: () => location.reload() })]).catch(e => console.warn('offline support unavailable', e));
 await openDevice();
 await countPages().catch(() => {});
-if (device.key) await Promise.race([syncNow(), new Promise(ok => setTimeout(ok, 5000))]);  // catch up before planning today
+if (device.key) await Promise.race([syncNow(), after(1500)]);  // catch up before planning today, unless the connection is slow
 onRemoteChange(() => { if (['today', 'progress', 'reports'].includes(shown)) route(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && device.api && shown === 'today' && device.api.day() !== shownDay) route(); });
 addEventListener('hashchange', route);
