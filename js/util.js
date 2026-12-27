@@ -1,6 +1,7 @@
 // The screens are shared with the laptop app. Here their requests are answered on the device itself.
 import { answer } from './device.js';
 export * from './dom.js';
+export { openBig } from './bigpages.js';
 
 export const api = (path, options) => answer(path, options);
 export const afterSubmit = pid => `#/done/${pid}`;

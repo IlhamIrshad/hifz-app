@@ -31,27 +31,63 @@ export function weigh(snap, day, cfg, sched, rng) {
   return { w, must };
 }
 
+// A passage for each of these ayahs, longest waiting first: up to the next stopping point, and starting early enough to
+// make a passage of the usual minimum. One that doesn't fit in the day is left out.
+function rescue(list, snap, free, endOk, mins, w, room) {
+  const { cum, n } = snap, out = [], lines = (a, b) => cum[b + 1] - cum[a];
+  for (const i of [...list].sort((a, b) => snap.due[a] - snap.due[b] || a - b)) {
+    if (!free[i]) continue;
+    let end = i, a = i;
+    while (endOk && !endOk[end]) { if (end + 1 >= n || !free[end + 1]) { end = -1; break; } end++; }
+    if (end < 0) continue;
+    while (lines(a, end) < mins[i] - EPS && a > 0 && free[a - 1]) a--;
+    for (let e = end; lines(a, end) < mins[i] - EPS && e + 1 < n && free[e + 1];) { e++; if (!endOk || endOk[e]) end = e; }
+    const l = lines(a, end);
+    if (l > room + EPS) continue;
+    let weight = 0; for (let k = a; k <= end; k++) weight += w[k] / MICRO;
+    out.push({ start: a, end, lines: l, weight, budget: l });
+    free.fill(0, a, end + 1); room -= l;
+  }
+  return out;
+}
+
 export function planDay(snap, day, cfg, sched, rng, { taken = null, budgetLines = null, extra = false } = {}) {
   const { w, must } = weigh(snap, day, cfg, sched, rng);
-  let remaining = budgetLines === null ? cfg.daily_budget_pages * cfg.lines_per_page : budgetLines;
-  const free = Uint8Array.from(snap.scheduled, (v, i) => (v && !(taken && taken[i]) ? 1 : 0));
+  const total = budgetLines === null ? cfg.daily_budget_pages * cfg.lines_per_page : budgetLines;
+  const open = Uint8Array.from(snap.scheduled, (v, i) => (v && !(taken && taken[i]) ? 1 : 0));
   const endOk = cfg.end_at_page_or_surah ? stoppingPoints(snap.pages, snap.surahs, snap.scheduled) : null;
   const mins = runMinimums(snap.scheduled, snap.cum, cfg.min_passage_lines);
   const ok = win => win && (extra || win.weight > 0);
-  const out = [];
-  while (remaining >= cfg.min_passage_lines - EPS) {
-    let B = Math.min(effectiveBudget(drawBudget(rng, cfg), cfg), remaining);
-    let win = bestWindow(w, snap.cum, free, B, mins, endOk);
-    if (!ok(win) && B < remaining) {  // e.g. a due ayah longer than the drawn budget
-      B = remaining;
-      win = bestWindow(w, snap.cum, free, B, mins, endOk);
+  const attempt = (dice, first) => {
+    const free = open.slice(), out = rescue(first, snap, free, endOk, mins, w, total);
+    let remaining = total; for (const p of out) remaining -= p.lines;
+    while (remaining >= cfg.min_passage_lines - EPS) {
+      let B = Math.min(effectiveBudget(drawBudget(dice, cfg), cfg), remaining);
+      let win = bestWindow(w, snap.cum, free, B, mins, endOk);
+      if (!ok(win) && B < remaining) {  // e.g. a due ayah longer than the drawn budget
+        B = remaining;
+        win = bestWindow(w, snap.cum, free, B, mins, endOk);
+      }
+      if (!ok(win)) break;
+      out.push({ start: win.start, end: win.end, lines: win.lines, weight: win.weight / MICRO, budget: B });
+      free.fill(0, win.start, win.end + 1);
+      remaining -= win.lines;
     }
-    if (!ok(win)) break;
-    out.push({ start: win.start, end: win.end, lines: win.lines, weight: win.weight / MICRO, budget: B });
-    free.fill(0, win.start, win.end + 1);
-    remaining -= win.lines;
+    return pickUpStranded(out, must, free, snap, w, remaining);
+  };
+  if (!cfg.agains_first || extra) return attempt(rng, []);
+  // Agains first: plan as usual, then plan again around any due Again that was left out, until none is (or nothing helps).
+  const due = []; for (let i = 0; i < snap.n; i++) if (open[i] && snap.relearning[i] && snap.due[i] <= day) due.push(i);
+  const covers = (p, i) => p.start <= i && i <= p.end, first = new Set(), dice = rng.copy();
+  let plan = attempt(rng, []);
+  for (;;) {
+    const missed = due.filter(i => !first.has(i) && !plan.some(p => covers(p, i)));
+    if (!missed.length) break;
+    for (const i of missed) first.add(i);
+    plan = attempt(dice.copy(), first);
   }
-  return pickUpStranded(out, must, free, snap, w, remaining);
+  const holds = plan.map(p => due.some(i => covers(p, i)));
+  return [...plan.filter((_, k) => holds[k]), ...plan.filter((_, k) => !holds[k])];
 }
 
 // A due Again just before a planned passage, with no page or surah end left to stop at, can't have a passage

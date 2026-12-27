@@ -1,5 +1,6 @@
 // Settings: what people change first, then every number the scheduler uses.
 import { api, el, fill, fmtDate, toast } from '../util.js';
+import { CHOICES, choice, setColours } from '../pagecolours.js';
 import { senderKey, status, test, turnOff, turnOn } from '../remind.js';
 import * as numbers from './settings.js';
 
@@ -57,12 +58,16 @@ function pagesADay(cfg, redraw) {
     el('p', { class: 'muted small-note' }, `A limit, not a target: quiet days have less. In the long run, ${now} a day leaves room for about ${Math.max(1, Math.round(now * 0.55))} new page${Math.round(now * 0.55) > 1 ? 's' : ''} a week.`)]);
 }
 
+const colours = redraw => el('fieldset', {}, [el('legend', {}, 'Mushaf pages'),
+  el('div', { class: 'seg', role: 'group', 'aria-label': 'Colour of the mushaf pages' }, Object.entries(CHOICES).map(([k, t]) => el('button', { 'aria-pressed': k === choice, onclick: async () => { await setColours(k); redraw(); } }, t))),
+  el('p', { class: 'muted small-note' }, 'Dark pages are easier on the eyes at night. This is for this device only.')]);
+
 export async function render(root) {
   const { streak: s } = await api('/api/home'), cfg = await api('/api/config'), rest = el('div'), advanced = el('details', { class: 'plan', open: render.open }, [el('summary', {}, 'Advanced: every number the scheduler uses'), rest]);
   advanced.addEventListener('toggle', () => { render.open = advanced.open; });
   const change = async on => { await api('/api/break', { method: 'POST', body: { on } }); toast(on ? 'Your run is held' : 'Welcome back'); render(root); };
   fill(root, el('h1', {}, 'Settings'),
-    pagesADay(cfg, () => render(root)), reminders(cfg, () => render(root)),
+    pagesADay(cfg, () => render(root)), reminders(cfg, () => render(root)), colours(() => render(root)),
     el('fieldset', {}, [el('legend', {}, 'Break'),
       el('p', { class: 'muted' }, s.on_break ? `On a break since ${fmtDate(s.break_since, { day: 'numeric', month: 'long' })}. Your run is held and reminders are off until you end it.`
         : 'For illness or travel. Your run of days is held and reminders stop until you end the break. Ayahs still fall due, so expect more to revise when you come back.'),

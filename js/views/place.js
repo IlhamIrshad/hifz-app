@@ -1,5 +1,5 @@
 // One page or one surah: how strong each ayah is, what happened to it, and a button to recite it now.
-import { api, el, fill, fmtDate, toast } from '../util.js';
+import { api, el, fill, fmtDate, openBig, toast } from '../util.js';
 import { pageView } from '../mushaf.js';
 import { plural } from '../../core/streak.js';
 import { STATE } from './overview.js';
@@ -19,7 +19,9 @@ async function render(root, kind, n) {
   };
   // The text stays covered until asked for: seeing it first would make the recitation, and so its grade, too easy.
   const sheets = el('div', { class: 'sheets covered' });
-  const draw = list => sheets.append(...list.map(x => pageView(x, { label: kind === 'surah' ? `p. ${x.page}` : null, classes: a => (a.state ? ['st', a.state] : []) })));
+  const sheet = x => pageView(x, { label: kind === 'surah' ? `p. ${x.page}` : null, classes: a => (a.state ? ['st', a.state] : []) });
+  const draw = list => sheets.append(...list.map(sheet));
+  const big = el('button', { onclick: () => openBig({ pages: p.pages, view: sheet }) }, 'Full screen');
   draw(p.pages.slice(0, FEW));
   const more = p.pages.length > FEW ? el('button', { onclick: () => { draw(p.pages.slice(FEW)); more.remove(); } }, `Show the other ${plural(p.pages.length - FEW, 'page')}`) : null;
   const show = el('button', { 'aria-pressed': false, onclick: () => { const on = sheets.classList.toggle('covered'); show.textContent = on ? 'Show the text' : 'Cover the text'; show.setAttribute('aria-pressed', String(!on)); } }, 'Show the text');
@@ -31,7 +33,7 @@ async function render(root, kind, n) {
     p.on ? el('button', { class: 'btn primary big', onclick: recite }, `Recite this ${what} now`) : null,
     p.on ? el('p', { class: 'muted small-note' }, `${p.on < p.ayahs ? `Only the ${plural(p.on, 'ayah')} in your schedule. ` : ''}It is graded and counts for today, like any passage.`) : null,
     p.on < p.ayahs ? el('a', { class: `btn big ${p.on ? '' : 'primary'}`, href: `#/add?${new URLSearchParams(range)}` }, p.on ? `Add the rest of this ${what}` : p.paused ? 'Resume or change' : `Add this ${what}`) : null,
-    el('div', { class: 'sheet-top' }, [el('p', { class: 'key' }, ['strong', 'holding', 'due'].map(s => el('span', {}, [el('i', { class: `pg ${s}` }), STATE[s]]))), show]),
+    el('div', { class: 'sheet-top' }, [el('p', { class: 'key' }, ['strong', 'holding', 'due'].map(s => el('span', {}, [el('i', { class: `pg ${s}` }), STATE[s]]))), el('span', { class: 'sheet-tools' }, [show, big])]),
     sheets, more,
     p.history.length ? el('section', {}, [el('h2', {}, 'History'), el('ul', { class: 'later plain' }, p.history.slice(0, 12).map(h => el('li', {}, [el('b', {}, `${h.added ? 'Added' : 'Revised'} ${fmtDate(h.date, { day: 'numeric', month: 'long' })}`), el('span', {}, `${h.ayahs === p.ayahs ? '' : `${plural(h.ayahs, 'ayah')}, `}${slips(h)}`)])))]) : null,
   ]));

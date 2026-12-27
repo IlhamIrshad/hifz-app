@@ -12,6 +12,7 @@ export const unit = key => hash32(key) / 4294967296;
 
 export class KeyedRandom {
   constructor(key) { this.key = key; this.n = 0; }
+  copy() { return Object.assign(new KeyedRandom(this.key), { n: this.n }); }  // the same numbers again from here
   choice(values, p) {
     const u = unit(`${this.key}:${++this.n}`);
     let total = 0;

@@ -1,5 +1,6 @@
 import { el, fill, loadMeta, toast } from './util.js';
 import { after, readyOffline, switchTo, watchForUpdates } from './offline.js';
+import { startColours } from './pagecolours.js';
 import { keepUp, tidyNotices } from './remind.js';
 import { carryOnWithPages, countPages, device, fetchPage, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
 
@@ -64,6 +65,7 @@ onStatus(showStatus);
 let hadPages = null;
 onStatus(({ pages: p }) => { if (hadPages !== null && hadPages < p.total && p.have >= p.total) toast('The whole mushaf is saved. Every page now opens without internet.'); hadPages = p.counted ? p.have : null; });
 if ('serviceWorker' in navigator) await Promise.race([after(6000), readyOffline(navigator.serviceWorker, { memory: sessionStorage, reload: () => location.reload() })]).catch(e => console.warn('offline support unavailable', e));
+await startColours();
 await openDevice();
 await countPages().catch(() => {});
 if (device.key) await Promise.race([syncNow(), after(1500)]);  // catch up before planning today, unless the connection is slow

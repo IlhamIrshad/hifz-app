@@ -138,6 +138,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
     // one left over from an earlier day counts as done today when it is
     t.passages.push(...[...st.passages.values()].filter(p => p.status === 'submitted' && p.finished === day && p.date !== day).map(summary));
     for (const p of open) p.slips = p.kind === 'add' ? 0 : slipsIn(st, p.start.id, p.end.id).length;
+    if (st.cfg.agains_first) t.passages.sort((a, b) => (a.status !== 'open') - (b.status !== 'open') || !a.slips - !b.slips);  // even before what is left from earlier days
     const left = open.reduce((n, p) => n + p.pages_len, 0);
     // the next piece of new material, once there is room for it
     const offered = st.queue.length ? next(day) : null, offer = offered?.listed.length && offered.room.ok ? { ...offered.pieces[0], left: offered.left } : null;

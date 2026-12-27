@@ -1,5 +1,5 @@
 // Review: cue -> recite -> reveal the mushaf pages and mark errors (self, then optional partner) -> submit.
-import { afterSubmit, api, fill, el, labelOf, META, toast } from '../util.js';
+import { afterSubmit, api, fill, el, labelOf, META, openBig, toast } from '../util.js';
 import { hush, player, recordBox } from '../listen.js';
 import { cueView, pageView } from '../mushaf.js';
 import { erase } from '../recorder.js';
@@ -12,6 +12,7 @@ const ERRORS = [
   ['skipped', 'Skipped words or ayahs'],
   ['jump', 'Jumped to a similar verse'],
 ];
+const SHORT = { stuck: 'Got stuck', skipped: 'Skipped', jump: 'Jumped' };
 const RANK = { again: 1, hard: 2, good: 3 };
 const NAME = { 1: 'again', 2: 'hard', 3: 'good' };
 
@@ -123,25 +124,38 @@ export async function render(root, pid) {
     return cls;
   }
 
+  // One page with its marks. Every drawing of an ayah is kept, so a tap shows on the small page and in full screen.
+  function sheet(page, view) {
+    const pv = pageView(page, {
+      focus: inPassage,
+      label: `p. ${page.page}`,
+      classes: a => classesFor(a, view),
+      tappable: a => view === 'grade' && a.in_passage && gradable.has(a.id),
+      onTap: view === 'grade' ? tap : null,
+    });
+    pv.querySelectorAll('.ay').forEach(g => { const id = +g.dataset.id; if (!groups.has(id)) groups.set(id, []); groups.get(id).push(g); });
+    return pv;
+  }
   function pagesView(view) {
     groups.clear();
-    const wrap = el('div', { class: 'pages' });
-    for (const page of d.pages) {
-      const pv = pageView(page, {
-        focus: inPassage,
-        label: `p. ${page.page}`,
-        classes: a => classesFor(a, view),
-        tappable: a => view === 'grade' && a.in_passage && gradable.has(a.id),
-        onTap: view === 'grade' ? tap : null,
-      });
-      pv.querySelectorAll('.ay').forEach(g => groups.set(+g.dataset.id, g));
-      wrap.append(pv);
-    }
-    return wrap;
+    return el('div', { class: 'pages' }, d.pages.map(page => sheet(page, view)));
   }
 
+  // Full screen, where there is one: marking goes on there, with what the last tap did underneath.
+  let big = null, lastTap = null;
+  function goBig(view) {
+    lastTap = null;
+    big = openBig({ pages: d.pages, view: page => sheet(page, view), foot: view === 'grade' ? bigFoot : () => null, onClose: () => { big = null; for (const [id, list] of groups) groups.set(id, list.filter(g => g.isConnected)); if (view === 'grade') panel(); } });
+  }
+  function bigFoot(close) {
+    const t = tallyOf(st.marks[st.attempt]), a = lastTap && d.pages.flatMap(p => p.ayahs).find(x => x.id === lastTap), m = a && st.marks[st.attempt][a.id];
+    const why = m?.grade === 'again' ? el('div', { class: 'why' }, [el('span', {}, `${a.surah}:${a.ayah}`), ...ERRORS.slice(1).map(([v, l]) => el('button', { class: 'small', 'aria-pressed': m.error === v, onclick: () => { setError(a.id, m.error === v ? null : v); big?.refresh(); } }, SHORT[v] || l))]) : null;
+    return [why, el('div', { class: 'big-bar' }, [el('span', {}, [t.again ? `${t.again} Again` : '', t.hard ? `${t.hard} Hard` : ''].filter(Boolean).join(', ') || 'Tap an ayah: once for Hard, twice for Again'), el('button', { class: 'primary', onclick: close }, 'Done')])];
+  }
+  function setError(id, error) { const m = st.marks[st.attempt][id]; m.error = error; if (error !== 'jump') m.jump = null; saveMarks[st.attempt](); }
+
   function refreshOverlay() {
-    for (const [id, g] of groups) {
+    for (const [id, list] of groups) for (const g of list) {
       const a = { id, in_passage: inPassage.has(id) };
       const tap = a.in_passage && gradable.has(id);
       g.setAttribute('class', ['ay', tap ? 'tap' : '', ...classesFor(a, 'grade')].join(' '));
@@ -159,7 +173,8 @@ export async function render(root, pid) {
     refreshOverlay();
     g.classList.add('flash');
     setTimeout(() => g.classList.remove('flash'), 250);
-    panel();
+    lastTap = id;
+    if (big) big.refresh(); else panel();
   }
 
   let panelEl;
@@ -169,6 +184,7 @@ export async function render(root, pid) {
       el('h1', {}, title),
       st.correcting ? el('p', { class: 'notice' }, 'Correcting a submitted passage. The original grades stay in your history.') : null,
       el('p', { class: 'lede' }, 'Tap an ayah to cycle Good → Hard → Again. Anything you don’t tap stays Good, so a clean passage is one tap on Submit.'),
+      openBig ? el('div', { class: 'actions' }, el('button', { onclick: () => goBig('grade') }, 'Full screen')) : null,
       el('div', { class: 'review-grid' }, [pagesView('grade'), panelEl]),
     );
     panel();
@@ -206,7 +222,7 @@ export async function render(root, pid) {
     if (m.grade === 'again') {
       const sel = el('select', { 'aria-label': `Error type for ${a.surah}:${a.ayah}` },
         ERRORS.map(([v, l]) => el('option', { value: v, selected: (m.error || '') === v }, l)));
-      sel.addEventListener('change', () => { m.error = sel.value || null; if (m.error !== 'jump') m.jump = null; saveMarks[st.attempt](); panel(); });
+      sel.addEventListener('change', () => { setError(id, sel.value || null); panel(); });
       li.append(sel);
       if (m.error === 'jump') {
         const inp = el('input', { placeholder: 'e.g. 7:117', value: m.jump || '', 'aria-label': 'Jumped to (surah:ayah, optional)' });

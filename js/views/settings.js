@@ -16,6 +16,7 @@ const GROUPS = [
     ['theta', 'Urgency threshold θ', 'Ayahs at least this far to due (in forgetting terms) are worth including.', 'number', 0.05],
     ['min_passage_lines', 'Minimum passage (lines)', '15 lines is one page.', 'number', 0.5],
     ['budget_slack_lines', 'Budget slack (lines)', 'The smallest passage budget is widened to the minimum plus this, so it can end on an ayah boundary.', 'number', 0.5],
+    ['agains_first', 'Agains first', 'Everything marked Again comes up the next day, as long as the day has room, and those passages come first.', 'checkbox'],
     ['relearn_bonus', 'Relearning priority (lines)', 'Extra weight that makes an ayah marked Again come up the next day.', 'number', 1],
     ['overdue_grace_days', 'Overdue grace (days)', 'Ayahs overdue by more than this get the same priority. Empty = off.', 'number', 1],
     ['weight_noise', 'Weight noise', 'Optional randomness so passages start at different places each cycle.', 'number', 0.05],

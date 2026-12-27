@@ -5,7 +5,7 @@ export const DEFAULTS = Object.freeze({
   desired_retention: 0.9, maximum_interval: 60, fsrs_parameters: null, enable_fuzzing: true, relearn_days: 1,
   relearn_bonus: 30, overdue_grace_days: 7, theta: 0.6, min_passage_lines: 7.5, budget_slack_lines: 2, lines_per_page: 15,
   budget_distribution: [{ pages: 0.5, p: 0.25 }, { pages: 1, p: 0.3 }, { pages: 2, p: 0.23 }, { pages: 5, p: 0.14 }, { pages: 10, p: 0.08 }],
-  weight_noise: 0, end_at_page_or_surah: true, daily_budget_pages: 5, new_pages_per_week_cap: null, day_starts_at_hour: 4,
+  weight_noise: 0, end_at_page_or_surah: true, agains_first: true, daily_budget_pages: 5, new_pages_per_week_cap: null, day_starts_at_hour: 4,
   forecast_days: 30, min_reviews_for_refit: 512, calibration_bin_width: 0.05, calibration_min_r: 0.7,
   rest_day_every: 7, rest_days_max: 2, reminder_time: '17:30', last_call_time: '21:30',
   new_piece_pages: 1, new_pieces_per_day: 1,
@@ -22,7 +22,7 @@ const RULES = {
 const empty = v => v === null || v === undefined || v === '';
 
 function clean(key, value) {
-  if (key === 'enable_fuzzing' || key === 'end_at_page_or_surah') {
+  if (key === 'enable_fuzzing' || key === 'end_at_page_or_surah' || key === 'agains_first') {
     if (typeof value !== 'boolean') throw new UserError(`${key} must be true or false`);
     return value;
   }
