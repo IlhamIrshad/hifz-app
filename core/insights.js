@@ -76,6 +76,13 @@ export function troubleSpots(st) {
   return out.sort((a, b) => b.again * 2 + b.hard - (a.again * 2 + a.hard) || (a.last < b.last ? 1 : a.last > b.last ? -1 : 0) || a.id - b.id);
 }
 
+// Pairs of verses that get mixed up, most often first: where the mistake was, and where it went.
+export function mixedUp(st, mushaf) {
+  const pairs = new Map();
+  for (const [id, h] of st.history) for (const r of h) if (r.jump) { const to = mushaf.resolve(r.jump), k = `${id}-${to}`; if (to && to !== id) pairs.set(k, { from: id, to, times: (pairs.get(k)?.times || 0) + 1 }); }
+  return [...pairs.values()].sort((a, b) => b.times - a.times || a.from - b.from);
+}
+
 // One page or one surah: its ayahs, how strong they are, and what has happened to them.
 export function place(st, mushaf, day, { page, surah }) {
   const d = toDay(day), recall = strengths(st, day), s = surah && mushaf.surahs[surah - 1];

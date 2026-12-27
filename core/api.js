@@ -4,7 +4,7 @@ import { toDay, toIso, todayIso } from './days.js';
 import { forecast, planToday } from './planner.js';
 import { AGAIN, DEFAULT_PARAMETERS } from './fsrs.js';
 import { GRADE, NAME, buildState, combine, emptyDraft, planPid } from './state.js';
-import { overview, place, scheduledRuns } from './insights.js';
+import { mixedUp, overview, place, scheduledRuns, troubleSpots } from './insights.js';
 import { direction, juzParts, nextPiece, room, upNext } from './upnext.js';
 import { finishFacts, pagesText, slipsIn, streak } from './streak.js';
 
@@ -98,6 +98,13 @@ export function createApi(mushaf, log, { today = null } = {}) {
     if (!runs.length) throw new UserError('Nothing here is in your schedule yet. Add it first.');
     const ids = runs.map(([start, end]) => [...state().passages.values()].find(p => p.status === 'open' && !lapsed(p, day) && p.kind !== 'add' && p.start === start && p.end === end)?.id ?? `pick.${log.append('pick', { day, start, end }).id}`);
     return { passage_id: ids[0], passages: ids };
+  }
+  function spots() {
+    const st = state(), crop = id => ({ ayah: mushaf.full(id), page: mushaf.pageInfo(mushaf.page[id - 1]) });  // what it takes to draw one ayah
+    return {
+      spots: troubleSpots(st).map((s, i) => ({ ...s, ref: mushaf.ref(s.id), name: mushaf.name(s.id), page: mushaf.page[s.id - 1], ...(i < 20 ? { cue: mushaf.cue(s.id), crop: crop(s.id) } : {}) })),
+      mixed: mixedUp(st, mushaf).slice(0, 10).map(m => ({ times: m.times, from: crop(m.from), to: crop(m.to) })),
+    };
   }
   function backlog(day) {
     const { snap } = state(), { taken } = takenAndUsed(day), d = toDay(day);
@@ -344,6 +351,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       if (key === 'GET surah') { mushaf.id(+b, 1); return place(state(), mushaf, day, { surah: +b }); }
       if (key === 'POST recite') return pick(body, day);
       if (key === 'GET next') return next(day);
+      if (key === 'GET spots') return spots();
       if (key === 'PUT queue') return lineUp(body);
       if (key === 'POST break') {
         if (typeof body.on !== 'boolean') throw new UserError('say whether the break is on');

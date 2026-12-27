@@ -96,3 +96,11 @@ a.pg:focus-visible, a.pg:hover { outline: 2px solid var(--ink); outline-offset: 
 .mark { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); flex: none; } .mark.full { background: #1d5fa8; border-color: #1d5fa8; } .mark.part { background: linear-gradient(90deg, #1d5fa8 50%, transparent 50%); border-color: #1d5fa8; }
 .edit li { align-items: center; padding: 5px 2px; } .edit span { display: flex; gap: 6px; } .edit button { min-width: 44px; justify-content: center; padding: 4px 8px; }
 .manage { margin-top: 16px; }
+
+/* trouble spots and practice */
+.who { display: grid; text-align: left !important; margin-right: auto; } .later a .who b { color: var(--ink); font-size: 16px; } .who small { color: var(--soft); }
+.links { margin-top: 22px; }
+.crop svg { display: block; width: 100%; height: auto; background: #fff; border-radius: 8px; margin: 6px 0 10px; }
+.pair { display: grid; } .pair small { color: var(--soft); } .mixed { display: grid; gap: 12px; }
+.ask { font-size: 24px; margin: 20px 0 12px; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.home > .crumbs + .through-bar { margin-top: 0; } .home button.big { margin-top: 14px; }
