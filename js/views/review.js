@@ -1,5 +1,5 @@
 // Review: cue -> recite -> reveal the mushaf pages and mark errors (self, then optional partner) -> submit.
-import { afterSubmit, api, fill, el, labelOf, META, openBig, toast } from '../util.js';
+import { afterSubmit, api, fill, el, labelOf, META, openBig, pickJump, toast } from '../util.js';
 import { hush, player, recordBox } from '../listen.js';
 import { cueView, pageView } from '../mushaf.js';
 import { erase } from '../recorder.js';
@@ -149,9 +149,17 @@ export async function render(root, pid) {
   }
   function bigFoot(close) {
     const t = tallyOf(st.marks[st.attempt]), a = lastTap && d.pages.flatMap(p => p.ayahs).find(x => x.id === lastTap), m = a && st.marks[st.attempt][a.id];
-    const why = m?.grade === 'again' ? el('div', { class: 'why' }, [el('span', {}, `${a.surah}:${a.ayah}`), ...ERRORS.slice(1).map(([v, l]) => el('button', { class: 'small', 'aria-pressed': m.error === v, onclick: () => { setError(a.id, m.error === v ? null : v); big?.refresh(); } }, SHORT[v] || l))]) : null;
+    const why = m?.grade === 'again' ? el('div', { class: 'why' }, [el('span', {}, `${a.surah}:${a.ayah}`), ...ERRORS.slice(1).map(([v, l]) => el('button', { class: 'small', 'aria-pressed': m.error === v, onclick: () => { setError(a.id, m.error === v ? null : v); big?.refresh(); if (m.error === 'jump') askJump(a); } }, v === 'jump' && m.jump ? `Jumped to ${m.jump}` : SHORT[v] || l))]) : null;
     return [why, el('div', { class: 'big-bar' }, [el('span', {}, [t.again ? `${t.again} Again` : '', t.hard ? `${t.hard} Hard` : ''].filter(Boolean).join(', ') || 'Tap an ayah: once for Hard, twice for Again'), el('button', { class: 'primary', onclick: close }, 'Done')])];
   }
+  // Which verse was it? Likely ones are suggested, where the app can.
+  async function askJump(a) {
+    if (!pickJump) return;
+    const m = st.marks[st.attempt][a.id];
+    try { const r = await pickJump(`${a.surah}:${a.ayah}`, m.jump); if (r !== null && here()) { m.jump = r || null; saveMarks[st.attempt](); } } catch (e) { toast(e.message, 'error'); }
+    if (big) big.refresh(); else if (here()) panel();
+  }
+  const verseName = ref => `${META.surahs[+ref.split(':')[0] - 1].name} ${ref}`;
   function setError(id, error) { const m = st.marks[st.attempt][id]; m.error = error; if (error !== 'jump') m.jump = null; saveMarks[st.attempt](); }
 
   function refreshOverlay() {
@@ -222,9 +230,10 @@ export async function render(root, pid) {
     if (m.grade === 'again') {
       const sel = el('select', { 'aria-label': `Error type for ${a.surah}:${a.ayah}` },
         ERRORS.map(([v, l]) => el('option', { value: v, selected: (m.error || '') === v }, l)));
-      sel.addEventListener('change', () => { setError(id, sel.value || null); panel(); });
+      sel.addEventListener('change', () => { setError(id, sel.value || null); panel(); if (m.error === 'jump') askJump(a); });
       li.append(sel);
-      if (m.error === 'jump') {
+      if (m.error === 'jump' && pickJump) li.append(el('button', { onclick: () => askJump(a) }, m.jump ? `Jumped to ${verseName(m.jump)}` : 'Which verse did you jump to?'));
+      else if (m.error === 'jump') {
         const inp = el('input', { placeholder: 'e.g. 7:117', value: m.jump || '', 'aria-label': 'Jumped to (surah:ayah, optional)' });
         const note = el('small', { class: 'muted' }, 'Jumped to (surah:ayah), optional');
         inp.addEventListener('input', () => {
@@ -273,6 +282,7 @@ export async function render(root, pid) {
         ])]),
       el('div', {}, [el('h3', {}, 'Marked'),
         marked.length ? el('ul', { class: 'marks' }, marked.map(id => markItem(id, marks[id]))) : el('p', { class: 'muted' }, 'Nothing marked.')]),
+      d.notes?.length ? el('div', {}, [el('h3', {}, 'Your notes here'), el('ul', { class: 'marks' }, d.notes.map(n => el('li', {}, [el('b', {}, `${n.ref}${n.with ? ` and ${n.with}` : ''}`), n.text])))]) : null,
       el('details', {}, [el('summary', {}, 'How to grade'), el('ul', { class: 'help' }, [
         el('li', {}, [el('b', {}, 'Again: '), 'got stuck and needed a prompt; skipped words or ayahs; jumped to a similar verse.']),
         el('li', {}, [el('b', {}, 'Hard: '), 'noticeable hesitation; self-correction; a harakat or minor pronunciation slip.']),

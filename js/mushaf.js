@@ -7,7 +7,7 @@ let uid = 0;
 // opts.classes(a) -> extra classes for an ayah group; opts.tappable(a) -> bool; opts.onTap(id, group)
 // opts.focus: set of ayah ids to keep bright (everything else is dimmed)
 export function pageView(page, opts = {}) {
-  const box = el('div', { class: 'page' });
+  const box = el('div', { class: 'page', style: `aspect-ratio:${page.width}/${page.height}` });  // keeps its shape before the picture is there
   const img = el('img', { src: page.image, alt: `Mushaf page ${page.page}`, loading: 'lazy', width: page.width, height: page.height });
   const s = svg('svg', { viewBox: `0 0 ${page.width} ${page.height}`, preserveAspectRatio: 'none' });
   if (opts.focus) {

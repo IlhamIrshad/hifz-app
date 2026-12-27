@@ -2,6 +2,7 @@
 import { api, el, fill, fmtDate } from '../util.js';
 import { pagesText, plural } from '../../core/streak.js';
 import { star } from '../star.js';
+import { goalLine } from './goal.js';
 
 export const STATE = { strong: 'Strong', holding: 'Holding', due: 'Revise now' };
 const pct = (a, b) => { const v = 100 * a / b; return v > 0 && v < 1 ? 'Under 1%' : v < 100 && v > 99 ? '99%' : `${Math.round(v)}%`; };
@@ -65,7 +66,7 @@ export async function render(root) {
   fill(root, el('div', { class: 'home' }, [
     el('section', { class: 'streak along' }, [star('on', now.juz), el('div', {}, [el('h1', {}, now.on === now.ayahs ? `All of juz ${now.juz}` : `${pct(now.on, now.ayahs)} of juz ${now.juz}`), el('p', {}, `${plural(o.complete, 'surah')} complete, ${plural(o.ayahs, 'ayah')} in your schedule`)]),
       el('div', { class: 'along-bar', 'aria-hidden': 'true' }, el('i', { style: `width:${100 * now.on / now.ayahs}%` }))]),
-    juzBlock(now), key(), ...started.map(juzBlock), rest.length ? others(rest) : null,
+    goalLine({ offer: true }), juzBlock(now), key(), ...started.map(juzBlock), rest.length ? others(rest) : null,
     week(o), calendar(o),
     marksNote(o.check),
     el('section', {}, [el('h2', {}, 'Needs work first'), el('ul', { class: 'later' }, few.map(surahRow)),

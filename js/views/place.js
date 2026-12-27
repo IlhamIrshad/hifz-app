@@ -1,6 +1,7 @@
 // One page or one surah: how strong each ayah is, what happened to it, and a button to recite it now.
 import { api, el, fill, fmtDate, openBig, toast } from '../util.js';
 import { pageView } from '../mushaf.js';
+import { ayahSheet } from '../ayahsheet.js';
 import { plural } from '../../core/streak.js';
 import { STATE } from './overview.js';
 
@@ -19,7 +20,10 @@ async function render(root, kind, n) {
   };
   // The text stays covered until asked for: seeing it first would make the recitation, and so its grade, too easy.
   const sheets = el('div', { class: 'sheets covered' });
-  const sheet = x => pageView(x, { label: kind === 'surah' ? `p. ${x.page}` : null, classes: a => (a.state ? ['st', a.state] : []) });
+  const look = async (id, g) => { if (g.closest('.covered')) return; try { await ayahSheet(p.pages.flatMap(x => x.ayahs).find(a => a.id === id).ref); if (root.isConnected && !document.querySelector('.fullpage')) notes((await api(`/api/${kind}/${n}`)).notes); } catch (e) { toast(e.message, 'error'); } };
+  const noteBox = el('section'), notes = list => { noteBox.hidden = !list.length; fill(noteBox, el('h2', {}, 'Your notes'), el('ul', { class: 'later plain' }, list.map(x => el('li', {}, [el('b', {}, `${x.ref}${x.with ? ` and ${x.with}` : ''}`), el('span', { class: 'tip' }, x.text)])))); };
+  notes(p.notes);
+  const sheet = x => pageView(x, { label: kind === 'surah' ? `p. ${x.page}` : null, classes: a => (a.state ? ['st', a.state] : []), tappable: () => true, onTap: look });
   const draw = list => sheets.append(...list.map(sheet));
   const big = el('button', { onclick: () => openBig({ pages: p.pages, view: sheet }) }, 'Full screen');
   draw(p.pages.slice(0, FEW));
@@ -34,7 +38,7 @@ async function render(root, kind, n) {
     p.on ? el('p', { class: 'muted small-note' }, `${p.on < p.ayahs ? `Only the ${plural(p.on, 'ayah')} in your schedule. ` : ''}It is graded and counts for today, like any passage.`) : null,
     p.on < p.ayahs ? el('a', { class: `btn big ${p.on ? '' : 'primary'}`, href: `#/add?${new URLSearchParams(range)}` }, p.on ? `Add the rest of this ${what}` : p.paused ? 'Resume or change' : `Add this ${what}`) : null,
     el('div', { class: 'sheet-top' }, [el('p', { class: 'key' }, ['strong', 'holding', 'due'].map(s => el('span', {}, [el('i', { class: `pg ${s}` }), STATE[s]]))), el('span', { class: 'sheet-tools' }, [show, big])]),
-    sheets, more,
+    el('p', { class: 'muted small-note' }, 'With the text showing, tap an ayah for similar verses and your notes.'), sheets, more, noteBox,
     p.history.length ? el('section', {}, [el('h2', {}, 'History'), el('ul', { class: 'later plain' }, p.history.slice(0, 12).map(h => el('li', {}, [el('b', {}, `${h.added ? 'Added' : 'Revised'} ${fmtDate(h.date, { day: 'numeric', month: 'long' })}`), el('span', {}, `${h.ayahs === p.ayahs ? '' : `${plural(h.ayahs, 'ayah')}, `}${slips(h)}`)])))]) : null,
   ]));
 }

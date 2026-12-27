@@ -4,7 +4,9 @@ import { toDay, toIso, todayIso } from './days.js';
 import { forecast, planToday } from './planner.js';
 import { AGAIN, DEFAULT_PARAMETERS } from './fsrs.js';
 import { GRADE, NAME, buildState, combine, emptyDraft, planPid } from './state.js';
-import { mixedUp, overview, place, scheduledRuns, troubleSpots } from './insights.js';
+import { goalName, goalRanges, nextRamadan } from './goal.js';
+import { notesOn, ownPairs, suggestions } from './similar.js';
+import { overview, place, scheduledRuns, troubleSpots } from './insights.js';
 import { direction, juzParts, nextPiece, room, upNext } from './upnext.js';
 import { finishFacts, pagesText, slipsIn, streak } from './streak.js';
 
@@ -61,6 +63,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
     out.gradable = grade;
     out.draft = p.status === 'submitted' ? emptyDraft() : p.draft;
     out.partner_allowed = p.kind !== 'add';
+    out.notes = notesOn(st, mushaf, Array.from({ length: p.end - p.start + 1 }, (_, k) => p.start + k));
     if (p.status === 'submitted') {
       out.corrected = p.corrected;
       out.result = {};
@@ -99,11 +102,29 @@ export function createApi(mushaf, log, { today = null } = {}) {
     const ids = runs.map(([start, end]) => [...state().passages.values()].find(p => p.status === 'open' && !lapsed(p, day) && p.kind !== 'add' && p.start === start && p.end === end)?.id ?? `pick.${log.append('pick', { day, start, end }).id}`);
     return { passage_id: ids[0], passages: ids };
   }
+  const crop = id => ({ ayah: mushaf.full(id), page: mushaf.pageInfo(mushaf.page[id - 1]) });  // what it takes to draw one ayah
+  const oneAyah = ref => { const id = mushaf.resolve(ref); if (!id) throw new UserError('Choose an ayah, like 107:3.'); return id; };
+  function ayahSheet(ref) {
+    const st = state(), id = oneAyah(ref), n = st.notes.get(id), s = suggestions(st, mushaf, mushaf.similar || [], id);
+    return { id, ref: mushaf.ref(id), name: mushaf.name(id), crop: crop(id), similar: { close: s.close, list: s.list.map(x => ({ ...x, crop: crop(x.id) })) }, note: n ? { text: n.text, with: n.with || null } : null, others: notesOn(st, mushaf, [id]).filter(x => x.id !== id) };
+  }
+  const withNotes = p => ({ ...p, notes: notesOn(state(), mushaf, p.surah ? Array.from({ length: p.surah.ayahs }, (_, k) => p.surah.first + k) : p.pages.flatMap(x => x.ayahs.map(a => a.id))) });
+  function saveNote(body) {
+    const id = oneAyah(body.ref), text = String(body.text || '').trim().slice(0, 500), to = body.with ? mushaf.ref(oneAyah(body.with)) : null, had = state().notes.get(id);
+    if (text !== (had?.text || '') || (text && to !== (had?.with || null))) log.append('note', { ayah: id, text, with: text ? to : null });
+    return { notes: notesOn(state(), mushaf, [id]) };
+  }
+  function savePair(body, day) {
+    const id = oneAyah(body.ref), to = oneAyah(body.to);
+    if (id === to) throw new UserError('Choose a different verse.');
+    log.append('pair', { ayah: id, to: mushaf.ref(to), day });
+    return { ok: true };
+  }
   function spots() {
-    const st = state(), crop = id => ({ ayah: mushaf.full(id), page: mushaf.pageInfo(mushaf.page[id - 1]) });  // what it takes to draw one ayah
+    const st = state();
     return {
-      spots: troubleSpots(st).map((s, i) => ({ ...s, ref: mushaf.ref(s.id), name: mushaf.name(s.id), page: mushaf.page[s.id - 1], ...(i < 20 ? { cue: mushaf.cue(s.id), crop: crop(s.id) } : {}) })),
-      mixed: mixedUp(st, mushaf).slice(0, 10).map(m => ({ times: m.times, from: crop(m.from), to: crop(m.to) })),
+      spots: troubleSpots(st).map((s, i) => ({ ...s, ref: mushaf.ref(s.id), name: mushaf.name(s.id), page: mushaf.page[s.id - 1], ...(i < 20 ? { cue: mushaf.cue(s.id), crop: crop(s.id) } : {}), notes: notesOn(st, mushaf, [s.id]) })),
+      mixed: ownPairs(st, mushaf).slice(0, 10).map(m => ({ times: m.times, from: crop(m.from), to: crop(m.to), notes: notesOn(st, mushaf, [m.from, m.to]).filter(n => n.id === m.from ? !n.with || mushaf.resolve(n.with) === m.to : !n.with || mushaf.resolve(n.with) === m.from) })),
     };
   }
   function backlog(day) {
@@ -258,6 +279,19 @@ export function createApi(mushaf, log, { today = null } = {}) {
     if (JSON.stringify(items) !== JSON.stringify(st.queue)) log.append('queue', { items });
     return { listed: items.map(piece) };
   }
+  function goalView(day) {
+    const st = state(), later = n => toIso(toDay(day) + n), all = [...Array(30).keys()].map(k => k + 1), open = all.filter(j => juzParts(st, mushaf, j).some(r => nextPiece(st, mushaf, r))), back = direction(st, mushaf) < 0, list = back ? [...open].reverse() : open, first = list.find(j => juzParts(st, mushaf, j).some(([a, b]) => { for (let id = a; id <= b; id++) if (st.scheduled[id - 1]) return true; return false; })) ?? list[0] ?? 30;
+    return { goal: st.goal, name: st.goal ? goalName(st.goal) : null, from: first, to: Math.min(30, Math.max(1, first + (back ? -1 : 1))), tomorrow: later(1), ramadan: nextRamadan(day), month: later(30), quarter: later(91) };
+  }
+  function setGoal(body, day) {
+    if (body.off) { if (state().goal) log.append('goal', { off: true }); return goalView(day); }
+    const juz = [...new Set((body.juz || []).map(j => Math.trunc(+j)))].sort((a, b) => a - b);
+    if (!juz.length || juz.some(j => !(j >= 1 && j <= 30))) throw new UserError('Choose at least one juz.');
+    if (!/^\d{4}-\d\d-\d\d$/.test(body.by || '') || Number.isNaN(Date.parse(body.by)) || body.by <= day) throw new UserError('Choose a date after today.');
+    log.append('goal', { juz, by: body.by });
+    if (body.line_up) { const st = state(), mine = goalRanges(st, mushaf, { juz }).filter(r => nextPiece(st, mushaf, r)), rest = st.queue.filter(([a, b]) => !mine.some(([c, d]) => c <= a && b <= d)); log.append('queue', { items: [...mine, ...rest] }); }
+    return goalView(day);
+  }
   const openAdds = () => [...state().passages.values()].filter(p => p.kind === 'add' && p.status === 'open');
   function add(sel, day) {
     const p = addPreview(sel, day);
@@ -333,7 +367,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
   }
 
   return {
-    state,
+    state, mushaf,
     day: dayNow,
     // answers like the server does; throws UserError where the server answers 400
     handle(path, { method = 'GET', body = {} } = {}) {
@@ -348,11 +382,17 @@ export function createApi(mushaf, log, { today = null } = {}) {
       if (key === 'GET home') return home(day);
       if (key === 'GET passages' && c === 'finish') return finish(b, day);
       if (key === 'GET overview') return overview(state(), mushaf, day);
-      if (key === 'GET page') { mushaf.pageInfo(+b); return place(state(), mushaf, day, { page: +b }); }
-      if (key === 'GET surah') { mushaf.id(+b, 1); return place(state(), mushaf, day, { surah: +b }); }
+      if (key === 'GET page') { mushaf.pageInfo(+b); return withNotes(place(state(), mushaf, day, { page: +b })); }
+      if (key === 'GET surah') { mushaf.id(+b, 1); return withNotes(place(state(), mushaf, day, { surah: +b })); }
       if (key === 'POST recite') return pick(body, day);
       if (key === 'GET next') return next(day);
+      if (key === 'GET goal') return goalView(day);
+      if (key === 'PUT goal') return setGoal(body, day);
       if (key === 'GET spots') return spots();
+      if (key === 'GET ayah-sheet') return ayahSheet(q.ref);
+      if (key === 'GET crops') return String(q.refs || '').split(',').map(r => crop(oneAyah(r)));
+      if (key === 'PUT note') return saveNote(body);
+      if (key === 'POST pair') return savePair(body, day);
       if (key === 'PUT queue') return lineUp(body);
       if (key === 'POST break') {
         if (typeof body.on !== 'boolean') throw new UserError('say whether the break is on');

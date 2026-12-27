@@ -71,16 +71,9 @@ export function troubleSpots(st) {
     let clean = 0; for (let i = h.length - 1; i >= 0 && h[i].rating === GOOD; i--) clean++;
     if (clean >= CLEAN) continue;
     const wrong = h.filter(r => r.rating !== GOOD);
-    out.push({ id, again, hard, clean, last: toIso(wrong.at(-1).day), jumps: [...new Set(h.map(r => r.jump).filter(Boolean))], errors: [...new Set(h.map(r => r.error).filter(Boolean))] });
+    out.push({ id, again, hard, clean, last: toIso(wrong.at(-1).day), jumped: h.some(r => r.error === 'jump') && !h.some(r => r.jump) && !st.pairs.some(p => p.ayah === id), errors: [...new Set(h.map(r => r.error).filter(Boolean))] });
   }
   return out.sort((a, b) => b.again * 2 + b.hard - (a.again * 2 + a.hard) || (a.last < b.last ? 1 : a.last > b.last ? -1 : 0) || a.id - b.id);
-}
-
-// Pairs of verses that get mixed up, most often first: where the mistake was, and where it went.
-export function mixedUp(st, mushaf) {
-  const pairs = new Map();
-  for (const [id, h] of st.history) for (const r of h) if (r.jump) { const to = mushaf.resolve(r.jump), k = `${id}-${to}`; if (to && to !== id) pairs.set(k, { from: id, to, times: (pairs.get(k)?.times || 0) + 1 }); }
-  return [...pairs.values()].sort((a, b) => b.times - a.times || a.from - b.from);
 }
 
 // One page or one surah: its ayahs, how strong they are, and what has happened to them.
@@ -100,7 +93,7 @@ export function place(st, mushaf, day, { page, surah }) {
     for (const r of st.history.get(id) || []) { const k = `${r.day}${r.first ? 'a' : 'b'}`; if (!past.has(k)) past.set(k, { date: toIso(r.day), added: r.first, ayahs: 0, again: 0, hard: 0 }); const x = past.get(k); x.ayahs++; if (r.rating === AGAIN) x.again++; if (r.rating === HARD) x.hard++; }
   }
   const from = mushaf.name(a), to = mushaf.name(b);
-  return { page: page || null, surah: s ? { id: s.id, name: s.name } : null, title: page ? `Page ${page}` : s.name, covers: page ? (from === to ? from : `${from} to ${to}`) : pages.length > 1 ? `Pages ${pages[0].page} to ${pages.at(-1).page}` : `Page ${pages[0].page}`,
+  return { page: page || null, surah: s ? { id: s.id, name: s.name, first: s.first_ayah, ayahs: s.ayahs } : null, title: page ? `Page ${page}` : s.name, covers: page ? (from === to ? from : `${from} to ${to}`) : pages.length > 1 ? `Pages ${pages[0].page} to ${pages.at(-1).page}` : `Page ${pages[0].page}`,
     ...all, paused, lines: mushaf.lines(a, b), next: next === null ? null : toIso(Math.max(next, d)), pages, history: [...past.values()].sort((x, y) => (x.date < y.date ? 1 : x.date > y.date ? -1 : x.added - y.added)),
     before: page ? (page > mushaf.firstPage ? page - 1 : null) : surah > 1 ? surah - 1 : null, after: page ? (page < mushaf.lastPage ? page + 1 : null) : surah < 114 ? surah + 1 : null };
 }

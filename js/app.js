@@ -5,9 +5,9 @@ import { keepUp, tidyNotices } from './remind.js';
 import { carryOnWithPages, countPages, device, fetchPage, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
 
 const FILES = { today: 'home', settings: 'preferences', progress: 'overview', add: 'choose', page: 'place', surah: 'place', practice: 'spots' };
-const UNDER = { review: 'today', done: 'today', page: 'progress', surah: 'progress', reports: 'progress', spots: 'progress', practice: 'progress' };  // which button lights up
+const UNDER = { review: 'today', done: 'today', page: 'progress', surah: 'progress', reports: 'progress', spots: 'progress', practice: 'progress', goal: 'progress' };  // which button lights up
 const NAMED = new Set(['review', 'done', 'page', 'surah']);  // screens about one thing: #/page/603
-const VIEWS = Object.fromEntries(['today', 'review', 'done', 'add', 'progress', 'page', 'surah', 'spots', 'practice', 'reports', 'settings', 'sync'].map(v => [v, async () => { const m = await import(`./views/${FILES[v] || v}.js`); return m[v] || m; }]));
+const VIEWS = Object.fromEntries(['today', 'review', 'done', 'add', 'progress', 'page', 'surah', 'spots', 'practice', 'goal', 'reports', 'settings', 'sync'].map(v => [v, async () => { const m = await import(`./views/${FILES[v] || v}.js`); return m[v] || m; }]));
 const root = document.getElementById('view');
 let shown = null, shownDay = null, turn = 0, at = null;
 const places = new Map();  // how far down each screen was when it was left
@@ -56,8 +56,8 @@ function showUpdate() { updateBar.hidden = !update || shown === 'review' || show
 document.addEventListener('error', async e => {
   const t = e.target, src = t.src || t.href?.baseVal || '', m = /pages\/p(\d+)\.webp/.exec(src);
   if (!m || t.dataset.tried) return;
-  t.dataset.tried = '1';
-  try { await fetchPage(+m[1]); t.setAttribute(t.src ? 'src' : 'href', `pages/p${m[1]}.webp?again`); }
+  t.dataset.tried = '1'; t.style.visibility = 'hidden';  // rather than the browser's broken-picture sign
+  try { await fetchPage(+m[1]); t.style.visibility = ''; t.setAttribute(t.src ? 'src' : 'href', `pages/p${m[1]}.webp?again`); }
   catch { toast(`Page ${+m[1]} isn’t on this device yet; it needs internet once.`, 'error'); }
 }, true);
 
