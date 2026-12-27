@@ -1,24 +1,32 @@
 import { el, fill, loadMeta, toast } from './util.js';
-import { after, readyOffline } from './offline.js';
+import { after, readyOffline, switchTo, watchForUpdates } from './offline.js';
 import { countPages, device, downloadPages, fetchPage, installed, isApple, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
 
-const VIEWS = Object.fromEntries(['today', 'review', 'add', 'progress', 'reports', 'settings', 'sync'].map(v => [v, () => import(`./views/${v}.js`)]));
+const FILES = { today: 'home', settings: 'preferences' };
+const VIEWS = Object.fromEntries(['today', 'review', 'done', 'add', 'progress', 'reports', 'settings', 'sync'].map(v => [v, () => import(`./views/${FILES[v] || v}.js`)]));
 const root = document.getElementById('view');
-let shown = null, shownDay = null;
+let shown = null, shownDay = null, turn = 0;
 
 async function route() {
   const [path, qs] = (location.hash.slice(2) || 'today').split('?'), [name, arg] = path.split('/');
   const view = !device.api ? 'sync' : VIEWS[name] ? name : 'today';
   shown = view;
-  document.querySelectorAll('#nav a').forEach(a => { if (a.dataset.r === (view === 'review' ? 'today' : view)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  showUpdate();
+  // Each screen is drawn in a box of its own, so one that is slow to draw can't end up on top of a newer one.
+  const mine = ++turn, box = el('div', { hidden: true });
+  root.append(box);
+  document.querySelectorAll('#nav a').forEach(a => { if (a.dataset.r === (view === 'review' || view === 'done' ? 'today' : view)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   try {
     const mod = await VIEWS[view]();
     if (device.api) { await loadMeta(); shownDay = device.api.day(); }
-    await mod.render(root, view === 'review' ? decodeURIComponent(arg || '') : new URLSearchParams(qs || ''));
+    await mod.render(box, view === 'review' || view === 'done' ? decodeURIComponent(arg || '') : new URLSearchParams(qs || ''));
   } catch (e) {
     console.error(e);
-    fill(root, el('h1', {}, 'That didn’t work'), el('p', { class: 'notice block' }, e.message), el('a', { class: 'btn', href: '#/today' }, 'Back to Today'));
+    fill(box, el('h1', {}, 'That didn’t work'), el('p', { class: 'notice block' }, e.message), el('a', { class: 'btn', href: '#/today' }, 'Back to Today'));
   }
+  if (mine !== turn) { box.remove(); return; }
+  root.replaceChildren(box);
+  box.hidden = false;
   root.focus({ preventScroll: true });
 }
 
@@ -28,6 +36,12 @@ function showStatus(d) {
   pill.hidden = !text; pill.textContent = text;
   pill.className = `pill ${d.status === 'problem' || d.status === 'setup' ? 'problem' : d.waiting || ['offline', 'later', 'syncing'].includes(d.status) ? 'waiting' : ''}`;
 }
+
+// A new version has been downloaded: offer it, but not in the middle of a passage.
+let update = null;
+const updateBar = document.getElementById('update');
+updateBar.querySelector('button').addEventListener('click', e => { e.target.disabled = true; switchTo(navigator.serviceWorker, update, () => location.reload()); });
+function showUpdate() { updateBar.hidden = !update || shown === 'review' || shown === 'done'; }
 
 // Pages missing from this device are fetched one by one as they are needed.
 document.addEventListener('error', async e => {
@@ -47,4 +61,6 @@ onRemoteChange(() => { if (['today', 'progress', 'reports'].includes(shown)) rou
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && device.api && shown === 'today' && device.api.day() !== shownDay) route(); });
 addEventListener('hashchange', route);
 await route();
+if ('serviceWorker' in navigator) watchForUpdates(navigator.serviceWorker, w => { update = w; showUpdate(); })
+  .then(look => document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') look(); })).catch(() => {});
 if (device.key && device.pages.have < device.pages.total && !(isApple && !installed)) downloadPages();

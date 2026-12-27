@@ -17,3 +17,21 @@ export async function readyOffline(sw, { memory, reload, firstVisit = 4000, swit
   const ready = takenOver();
   await Promise.race([Promise.all([asking, sw.controller || ready]), after(firstVisit)]);
 }
+
+// Tells `ready` when a new version has been downloaded while the app is open. The answer is a function that looks for
+// one, at most once an hour, for an app that stays open for days.
+export async function watchForUpdates(sw, ready, { every = 3600e3, now = Date.now } = {}) {
+  const reg = await sw.getRegistration();
+  if (!reg) return () => {};
+  const offer = w => { if (w && sw.controller) ready(w); };
+  offer(reg.waiting);
+  reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed') offer(w); }); });
+  let last = now();
+  return () => { if (now() - last < every) return; last = now(); reg.update().catch(() => {}); };
+}
+export async function switchTo(sw, worker, reload) {
+  const switched = new Promise(ok => sw.addEventListener('controllerchange', ok, { once: true }));
+  worker.postMessage('use-new-version');
+  await Promise.race([switched, after(3000)]);
+  reload();
+}

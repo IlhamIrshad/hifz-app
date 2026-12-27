@@ -8,7 +8,7 @@ function cueLabel(c) {
   return c.kind === 'surah' ? `Start of ${c.name}` : labelOf(c.ayah);
 }
 
-function card(p, today, reload) {
+export function passageCard(p, today, reload) {
   const done = p.status === 'submitted';
   const top = el('div', { class: 'card-top' }, [
     el('span', { class: `badge ${p.kind}` }, KIND[p.kind] || p.kind),
@@ -45,11 +45,7 @@ function card(p, today, reload) {
   return el('article', { class: `card ${done ? 'done' : ''}` }, [top, route, meta, actions]);
 }
 
-export async function render(root) {
-  const reload = () => render(root);
-  const t = await api('/api/today');
-  const open = t.passages.filter(p => p.status === 'open');
-  if (canRecord()) tidy(open.map(p => p.id)).catch(() => {});
+export function planActions(t, reload) {
   const remaining = t.budget_pages - t.planned_pages;
   const plan = async extra => {
     try {
@@ -58,6 +54,24 @@ export async function render(root) {
       reload();
     } catch (e) { toast(e.message, 'error'); }
   };
+  return el('div', { class: 'actions' }, [
+    el('button', { onclick: () => plan(false), disabled: remaining < 0.5 || !t.in_schedule }, 'Plan more'),
+    el('button', { onclick: () => plan(true), disabled: !t.in_schedule }, 'Extra passage'),
+    el('span', { class: 'muted' }, remaining >= 0.5 ? `${fmtPages(remaining)} of budget left` : 'Daily budget used'),
+  ]);
+}
+
+export const forecastBlock = t => [
+  el('h2', {}, 'Forecast daily load, next 30 days'),
+  el('p', { class: 'muted' }, 'What the planner would schedule each day, with no daily cap, if every review passed. Includes ayahs pulled in early and the minimum-length filler around due ones.'),
+  loadColumns(t.forecast, t.budget_pages),
+];
+
+export async function render(root) {
+  const reload = () => render(root);
+  const t = await api('/api/today');
+  const open = t.passages.filter(p => p.status === 'open');
+  if (canRecord()) tidy(open.map(p => p.id)).catch(() => {});
   fill(root, 
     el('h1', {}, 'Today'),
     el('p', { class: 'lede' }, [
@@ -65,17 +79,11 @@ export async function render(root) {
       `${open.length} open passage${open.length === 1 ? '' : 's'} · ${fmtPages(t.planned_pages)} of your ${t.budget_pages}-page budget planned`,
       t.backlog_pages > 0 ? el('span', {}, [' · ', el('b', {}, `backlog ${fmtPages(t.backlog_pages)}`)]) : '',
     ]),
-    t.passages.length ? el('div', { class: 'cards' }, t.passages.map(p => card(p, t.date, reload)))
+    t.passages.length ? el('div', { class: 'cards' }, t.passages.map(p => passageCard(p, t.date, reload)))
       : el('div', { class: 'empty' }, t.in_schedule
         ? 'Nothing is due today. Everything in your schedule is still strong; use Extra passage for extra revision.'
         : ['Your schedule is empty. ', el('a', { href: '#/add' }, 'Add a page'), ' you have revised properly to start.']),
-    el('div', { class: 'actions' }, [
-      el('button', { onclick: () => plan(false), disabled: remaining < 0.5 || !t.in_schedule }, 'Plan more'),
-      el('button', { onclick: () => plan(true), disabled: !t.in_schedule }, 'Extra passage'),
-      el('span', { class: 'muted' }, remaining >= 0.5 ? `${fmtPages(remaining)} of budget left` : 'Daily budget used'),
-    ]),
-    el('h2', {}, 'Forecast daily load, next 30 days'),
-    el('p', { class: 'muted' }, 'What the planner would schedule each day, with no daily cap, if every review passed. Includes ayahs pulled in early and the minimum-length filler around due ones.'),
-    loadColumns(t.forecast, t.budget_pages),
+    planActions(t, reload),
+    ...forecastBlock(t),
   );
 }

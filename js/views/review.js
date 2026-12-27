@@ -1,5 +1,5 @@
 // Review: cue -> recite -> reveal the mushaf pages and mark errors (self, then optional partner) -> submit.
-import { api, fill, el, labelOf, META, toast } from '../util.js';
+import { afterSubmit, api, fill, el, labelOf, META, toast } from '../util.js';
 import { hush, player, recordBox } from '../listen.js';
 import { cueView, pageView } from '../mushaf.js';
 import { erase } from '../recorder.js';
@@ -289,6 +289,7 @@ export async function render(root, pid) {
       for (const a of ['self', 'partner']) if (waiting[a]) await save(a);
       const r = await api(`/api/passages/${pid}/submit`, { method: 'POST', body: {} });
       await erase(pid).catch(() => {});
+      if (afterSubmit) { location.hash = afterSubmit(pid); return; }
       toast(`Submitted: ${r.tally.good} Good, ${r.tally.hard} Hard, ${r.tally.again} Again`);
       const today = await api('/api/today');
       const next = today.passages.find(p => p.status === 'open' && p.id !== pid);

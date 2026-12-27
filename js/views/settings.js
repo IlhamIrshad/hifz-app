@@ -23,13 +23,13 @@ const GROUPS = [
   ]],
 ];
 
-export async function render(root) {
+export async function render(root, _, { heading = el('h1', {}, 'Settings'), groups = [] } = {}) {
   const cfg = await api('/api/config');
   const inputs = {};
   const field = ([key, label, help, type, stepv]) => {
     const inp = type === 'checkbox'
       ? el('input', { type: 'checkbox', checked: !!cfg[key] })
-      : el('input', { type: 'number', step: stepv, value: cfg[key] ?? '' });
+      : el('input', { type, step: stepv, value: cfg[key] ?? '' });
     inputs[key] = inp;
     return type === 'checkbox'
       ? el('label', { class: 'field' }, [el('span', {}, label), el('span', { class: 'switch' }, [inp, help])])
@@ -51,7 +51,7 @@ export async function render(root) {
     const body = {};
     for (const [key, inp] of Object.entries(inputs)) {
       if (inp.type === 'checkbox') body[key] = inp.checked;
-      else body[key] = inp.value === '' ? null : +inp.value;
+      else body[key] = inp.value === '' ? null : inp.type === 'number' ? +inp.value : inp.value;
     }
     body.budget_distribution = [...distBody.children].map(tr => tr._get());
     try {
@@ -61,14 +61,14 @@ export async function render(root) {
         ? `Saved ${r.changed.length} change${r.changed.length > 1 ? 's' : ''}.` + (r.rebuilt_cards ? ` Rescheduled ${r.rebuilt_cards.toLocaleString()} cards from their review history.` : '')
         : 'No changes.';
       toast('Settings saved');
-      render(root).then(() => root.querySelector('.save-status').replaceWith(status));
+      render(root, _, { heading, groups }).then(() => root.querySelector('.save-status').replaceWith(status));
     } catch (e) { toast(e.message, 'error'); }
   }
 
   fill(root, 
-    el('h1', {}, 'Settings'),
+    heading,
     el('p', { class: 'lede' }, 'Changing retention or the maximum interval reschedules every card from its review history.'),
-    ...GROUPS.map(([title, fields]) => el('fieldset', {}, [el('legend', {}, title), el('div', { class: 'form-grid' }, fields.map(field))])),
+    ...[...groups, ...GROUPS].map(([title, fields]) => el('fieldset', {}, [el('legend', {}, title), el('div', { class: 'form-grid' }, fields.map(field))])),
     el('fieldset', {}, [
       el('legend', {}, 'Passage budget B (drawn at random per passage)'),
       el('table', { class: 'dist' }, [el('thead', {}, el('tr', {}, [el('th', {}, 'Pages'), el('th', {}, 'Probability'), el('th', {})])), distBody]),

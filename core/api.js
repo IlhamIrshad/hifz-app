@@ -4,6 +4,7 @@ import { toDay, toIso, todayIso } from './days.js';
 import { forecast, planToday } from './planner.js';
 import { AGAIN, DEFAULT_PARAMETERS } from './fsrs.js';
 import { GRADE, NAME, buildState, combine, emptyDraft, planPid } from './state.js';
+import { finishFacts, pagesText, slipsIn, streak } from './streak.js';
 
 const round = (x, d) => { const k = 10 ** d; return Math.round((x + Number.EPSILON) * k) / k; };
 const g = x => String(+(+x).toPrecision(6));
@@ -114,6 +115,20 @@ export function createApi(mushaf, log, { today = null } = {}) {
     };
   }
 
+  // Today with the run of days, for the phone app's first screen.
+  function home(day) {
+    const t = todayView(day), st = state(), open = t.passages.filter(p => p.status === 'open');
+    // one left over from an earlier day counts as done today when it is
+    t.passages.push(...[...st.passages.values()].filter(p => p.status === 'submitted' && p.finished === day && p.date !== day).map(summary));
+    for (const p of open) p.slips = p.kind === 'add' ? 0 : slipsIn(st, p.start.id, p.end.id).length;
+    const left = open.reduce((n, p) => n + p.pages_len, 0);
+    return { ...t, streak: streak(st, day), done: t.passages.length - open.length, left_pages: round(left, 2), left_length: left ? pagesText(left) : null };
+  }
+  function finish(pid, day) {
+    const p = submitted(pid), t = home(day), left = t.passages.length - t.done;
+    return { ...summary(p), ...finishFacts(state(), mushaf, p, day, { left, leftLength: t.left_length }), done: t.done, left, next: t.passages.find(x => x.status === 'open')?.id ?? null };
+  }
+
   // --------------------------------------------------------------- grading
   function cleanMarks(marks, allowed) {
     const out = {};
@@ -152,13 +167,13 @@ export function createApi(mushaf, log, { today = null } = {}) {
     return { id: pid, changed, tally: tally(passage(pid)) };
   }
   const facts = r => [r.rating, r.self.grade, r.partner?.grade ?? null, r.error, r.jump];
-  function undo(pid) {
+  function undo(pid, day) {
     const p = submitted(pid), n = p.graded.length;
     if (p.kind === 'add') for (const id of p.graded) {
       const list = state().history.get(id);
       if (list.at(-1).submit !== p.submit) throw new UserError('some of these ayahs have been reviewed since; remove them from the schedule instead');
     }
-    log.append('undo', { target: p.submit });
+    log.append('undo', { target: p.submit, day });
     return { id: pid, reopened: n };
   }
 
@@ -280,6 +295,14 @@ export function createApi(mushaf, log, { today = null } = {}) {
       }
       if (key === 'GET ayah') return mushaf.brief(mushaf.resolve(q.ref));
       if (key === 'GET today') return todayView(day);
+      if (key === 'GET home') return home(day);
+      if (key === 'GET passages' && c === 'finish') return finish(b, day);
+      if (key === 'POST break') {
+        if (typeof body.on !== 'boolean') throw new UserError('say whether the break is on');
+        if (streak(state(), day).on_break !== body.on) log.append('break', { on: body.on, day });
+        return streak(state(), day);
+      }
+      if (key === 'PUT reminders') { log.append('reminders', { on: !!body.on, sub: body.on ? body.sub : null, tz: body.tz || null }); return { on: !!body.on }; }
       if (key === 'POST plan') return { planned: plan(day, !!body.extra) };
       if (key === 'GET passages' && !c) return detail(b);
       if (key === 'GET passages' && c === 'draft') { const p = passage(b); return { status: p.status, draft: p.status === 'open' ? p.draft : emptyDraft() }; }
@@ -297,7 +320,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       if (key === 'POST passages') {
         if (c === 'submit') return submit(b, body, day);
         if (c === 'correct') return correct(b, body);
-        if (c === 'undo') return undo(b);
+        if (c === 'undo') return undo(b, day);
         if (c === 'drop') { if (passage(b).status !== 'open') throw new UserError('only open passages can be dropped'); log.append('drop', { pid: b }); return { ok: true }; }
       }
       if (key === 'GET add') return addPreview(q, day);

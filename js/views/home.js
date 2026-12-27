@@ -1,0 +1,70 @@
+// Today: the run of days, how far through the day's passages you are, and one button for the next one.
+import { api, el, fill, fmtDate, fmtPages, labelOf, toast } from '../util.js';
+import { canRecord, tidy } from '../recorder.js';
+import { inARow, star, weekRow } from '../star.js';
+import { forecastBlock, passageCard, planActions } from './today.js';
+
+const days = n => `${n} day${n === 1 ? '' : 's'}`;
+const upper = s => s[0].toUpperCase() + s.slice(1);
+// "Al-Humazah to An-Nas" for whole surahs, otherwise where it starts.
+export function nameOf(p) {
+  if (p.start.ayah !== 1 || p.stop.kind !== 'surah') return labelOf(p.start);
+  return p.start.surah === p.end.surah ? p.start.name : `${p.start.name} to ${p.end.name}`;
+}
+
+function streakBlock(s) {
+  const rest = s.rest_days ? `${s.rest_days} rest day${s.rest_days === 1 ? '' : 's'} saved` : s.to_next_rest ? `${days(s.to_next_rest)} to your ${s.rest_name} rest day` : '';
+  const title = s.days ? inARow(s.days) : s.longest ? 'Start a new run today' : 'Start your first run today';
+  const notes = [s.covered ? 'A rest day covered yesterday' : '', s.longest > s.days ? `Longest: ${days(s.longest)}` : '', rest].filter(Boolean);
+  return el('section', { class: 'streak', 'aria-label': 'Days in a row' }, [
+    star(s.done ? 'on' : 'open', s.days), el('div', {}, [el('h1', {}, title), el('p', {}, notes.map(n => `${n}. `).join('').trim())]), weekRow(s.week)]);
+}
+
+function progress(t) {
+  const n = t.passages.length;
+  if (!n) return null;
+  return el('div', { class: 'through' }, [
+    el('div', { class: 'through-words' }, [el('b', {}, t.done === n ? 'All of today’s passages done' : `${t.done} of ${n} passage${n === 1 ? '' : 's'} done`), t.left_length ? el('span', {}, `${t.left_length} left`) : null]),
+    el('div', { class: 'through-bar', 'aria-hidden': 'true' }, n <= 16 ? t.passages.map((_, i) => el('i', { class: i < t.done ? 'on' : '' })) : [el('i', { class: 'on', style: `flex:${t.done}` }), el('i', { style: `flex:${n - t.done}` })])]);
+}
+
+function nextBlock(p, today) {
+  const from = p.cue.kind === 'surah' ? `from the start of ${p.cue.name}` : `after ${labelOf(p.cue.ayah)}`;
+  const facts = [upper(p.stop.length), p.slips ? `${p.slips} slip${p.slips === 1 ? '' : 's'} to repair` : null, p.kind === 'add' ? 'new material' : null, p.date !== today ? `from ${fmtDate(p.date)}` : null].filter(Boolean);
+  return el('section', { class: 'next' }, [
+    el('small', {}, `Next, ${from}`), el('h2', {}, `Recite to ${p.stop.text}`), el('p', {}, facts.join(', ')),
+    el('a', { class: 'btn primary big', href: `#/review/${p.id}` }, 'Start')]);
+}
+
+const row = (p, side) => el('li', {}, el('a', { href: `#/review/${p.id}` }, [el('b', {}, nameOf(p)), el('span', {}, side)]));
+const tally = t => [`${t.good} Good`, t.hard ? `${t.hard} Hard` : null, t.again ? `${t.again} Again` : null].filter(Boolean).join(', ');
+
+export async function render(root) {
+  const reload = () => render(root), t = await api('/api/home'), s = t.streak;
+  const open = t.passages.filter(p => p.status === 'open'), done = t.passages.filter(p => p.status !== 'open');
+  if (canRecord()) tidy(open.map(p => p.id)).catch(() => {});
+  const extra = async () => {
+    try {
+      const { planned } = await api('/api/plan', { method: 'POST', body: { extra: true } });
+      if (planned.length) location.hash = `#/review/${planned[0]}`; else toast('Nothing more worth reviewing today');
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  const back = async () => { await api('/api/break', { method: 'POST', body: { on: false } }); toast('Welcome back'); reload(); };
+  fill(root, el('div', { class: 'home' }, [
+    streakBlock(s),
+    s.on_break ? el('div', { class: 'notice held' }, [el('p', {}, `On a break since ${fmtDate(s.break_since, { day: 'numeric', month: 'long' })}. Your run is held.`), el('button', { onclick: back }, 'End the break')]) : null,
+    progress(t),
+    open.length ? nextBlock(open[0], t.date)
+      : el('section', { class: 'next' }, !t.in_schedule
+        ? [el('h2', {}, 'Your schedule is empty'), el('p', {}, 'Add a page you have revised properly to start.'), el('a', { class: 'btn primary big', href: '#/add' }, 'Add a page')]
+        : [el('h2', {}, done.length ? 'That’s everything for today' : 'Nothing is due today'),
+          el('p', {}, done.length ? 'Come back tomorrow, or recite one more.' : 'So today can’t break your run. Recite an extra passage if you like.'), el('button', { class: 'big', onclick: extra }, 'Extra passage')]),
+    open.length > 1 ? el('ul', { class: 'later' }, open.slice(1).map(p => row(p, p.stop.length))) : null,
+    done.length ? el('section', {}, [el('h2', {}, 'Done today'), el('ul', { class: 'later finished' }, done.map(p => row(p, tally(p.tally))))]) : null,
+    el('details', { class: 'plan' }, [el('summary', {}, 'Plan and forecast'),
+      el('p', { class: 'muted' }, `${fmtPages(t.planned_pages)} of your ${t.budget_pages}-page budget planned${t.backlog_pages > 0 ? `. Backlog: ${fmtPages(t.backlog_pages)}` : ''}.`),
+      planActions(t, reload),
+      open.length ? el('div', { class: 'cards' }, open.map(p => passageCard(p, t.date, reload))) : null,
+      ...forecastBlock(t)]),
+  ]));
+}

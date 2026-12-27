@@ -8,10 +8,12 @@
 //   newadd    {day, start, end}                                              new material about to be recited
 //   draft     {pid, attempt, marks, partner_done}                            marks before submitting (latest wins)
 //   submit    {pid, kind, date, start, end, day, self, partner}              a graded passage
-//   correct   {target, self, partner}  /  undo {target}                      of a submit event
+//   correct   {target, self, partner}  /  undo {target, day}                 of a submit event
 //   drop      {pid}
 //   schedule  {action: pause|resume|remove, start, end}
 //   config    {changes}
+//   break     {on, day}                                                      hold the run of days while ill or travelling
+//   reminders {on, sub, tz}                                                  whether, and how, to remind this device
 import { DEFAULTS } from './config.js';
 import { toDay } from './days.js';
 import { AGAIN, GOOD, HARD, REVIEW, Scheduler } from './fsrs.js';
@@ -37,18 +39,21 @@ export function combine(id, self, partner) {
 
 export function buildState(mushaf, events) {
   const n = mushaf.n, ordered = [...events].sort(inOrder);
-  const corrected = new Map(), undone = new Set();
+  const corrected = new Map(), undone = new Map();
   let cfg = { ...DEFAULTS };
   for (const e of ordered) {
     if (e.type === 'correct') corrected.set(e.target, e);
-    else if (e.type === 'undo') undone.add(e.target);
+    else if (e.type === 'undo') undone.set(e.target, e);
     else if (e.type === 'config') cfg = { ...cfg, ...e.changes };
   }
   const scheduled = new Uint8Array(n), paused = new Uint8Array(n), added = new Int32Array(n);
   const history = new Map();   // ayah id -> its reviews, in order
   const passages = new Map();  // in the order they came to be
   const runs = new Map(), planned = new Set(), duplicates = [];
-  let order = 0;
+  const practised = new Map();  // day -> the submissions made on it
+  const free = new Set();       // days with nothing to revise
+  const breaks = [], reminders = new Map();
+  let order = 0, submissions = 0;
 
   const touches = (p, a, b) => p.start <= b && a <= p.end;
   for (const e of ordered) {
@@ -57,6 +62,7 @@ export function buildState(mushaf, events) {
       if (!e.extra) {
         if (e.run === 0 && planned.has(e.day)) continue;  // two devices planned the same day apart: the first plan counts
         planned.add(e.day);
+        if (!e.items.length && ![...passages.values()].some(p => p.status === 'open')) free.add(toDay(e.day));
       }
       runs.set(e.day, (runs.get(e.day) || 0) + 1);
       for (const [start, end, budget, weight] of e.items) {
@@ -76,7 +82,15 @@ export function buildState(mushaf, events) {
     } else if (e.type === 'drop') {
       const p = passages.get(e.pid);
       if (p?.status === 'open') p.status = 'dropped';
-    } else if (e.type === 'submit') {
+    } else if (e.type === 'break') breaks.push(e);
+    else if (e.type === 'reminders') reminders.set(e.dev, e);
+    else if (e.type === 'submit') {
+      const back = undone.get(e.id);  // taken back the same day, it never happened; later, the day was still revised
+      if (!back || (back.day && back.day > e.day)) {
+        submissions++;
+        if (!practised.has(toDay(e.day))) practised.set(toDay(e.day), new Set());
+        practised.get(toDay(e.day)).add(e.id);
+      }
       let p = passages.get(e.pid);
       if (!p) passages.set(e.pid, p = { id: e.pid, date: e.date, kind: e.kind, status: 'open', start: e.start, end: e.end, budget: null, weight: null, order, draft: emptyDraft() });
       if (undone.has(e.id)) {  // taken back: open again, with its marks ready to fix
@@ -86,7 +100,7 @@ export function buildState(mushaf, events) {
       }
       if (p.status === 'submitted') { duplicates.push(e.id); continue; }  // graded on two devices: the earlier one counts
       const marks = corrected.get(e.id) || e, isAdd = e.kind === 'add', day = toDay(e.day);
-      p.status = 'submitted'; p.submit = e.id; p.corrected = corrected.has(e.id); p.graded = [];
+      p.status = 'submitted'; p.submit = e.id; p.finished = e.day; p.corrected = corrected.has(e.id); p.graded = [];
       for (let id = e.start; id <= e.end; id++) {
         const i = id - 1;
         if (isAdd ? scheduled[i] || paused[i] : !scheduled[i]) continue;
@@ -134,5 +148,6 @@ export function buildState(mushaf, events) {
   const snap = { n, lengths: mushaf.lengths, cum: mushaf.cum, pages: mushaf.page, surahs: mushaf.surah, scheduled,
     s: new Float64Array(n).fill(1), last: new Int32Array(n), due: new Int32Array(n), relearning: new Uint8Array(n) };
   cards.forEach((c, i) => { if (c) { snap.s[i] = c.s; snap.last[i] = c.last; snap.due[i] = c.due; snap.relearning[i] = c.state !== REVIEW ? 1 : 0; } });
-  return { cfg, sched, cards, snap, scheduled, paused, added, passages, history, reviews, runs, planned, duplicates };
+  return { cfg, sched, cards, snap, scheduled, paused, added, passages, history, reviews, runs, planned, duplicates,
+    practised, free, breaks, reminders, submissions };
 }

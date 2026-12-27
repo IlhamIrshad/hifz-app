@@ -7,6 +7,7 @@ export const DEFAULTS = Object.freeze({
   budget_distribution: [{ pages: 0.5, p: 0.25 }, { pages: 1, p: 0.3 }, { pages: 2, p: 0.23 }, { pages: 5, p: 0.14 }, { pages: 10, p: 0.08 }],
   weight_noise: 0, end_at_page_or_surah: true, daily_budget_pages: 5, new_pages_per_week_cap: null, day_starts_at_hour: 4,
   forecast_days: 30, min_reviews_for_refit: 512, calibration_bin_width: 0.05, calibration_min_r: 0.7,
+  rest_day_every: 7, rest_days_max: 2, reminder_time: '17:30', last_call_time: '21:30',
 });
 
 const RULES = {
@@ -14,6 +15,7 @@ const RULES = {
   theta: [0, 1], min_passage_lines: [0.5, 150], budget_slack_lines: [0, 30], lines_per_page: [1, 30, true], weight_noise: [0, 5],
   daily_budget_pages: [0.5, 100], day_starts_at_hour: [0, 23, true], forecast_days: [7, 365, true],
   min_reviews_for_refit: [1, 1e7, true], calibration_bin_width: [0.01, 0.5], calibration_min_r: [0, 0.99],
+  rest_day_every: [2, 60, true], rest_days_max: [0, 30, true],
 };
 const empty = v => v === null || v === undefined || v === '';
 
@@ -32,6 +34,11 @@ function clean(key, value) {
     if (empty(value) || +value === 0) return null;
     if (!(+value > 0)) throw new UserError('new_pages_per_week_cap must be positive or empty');
     return +value;
+  }
+  if (key === 'reminder_time' || key === 'last_call_time') {
+    if (empty(value)) return null;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw new UserError(`${key} must be a time like 17:30, or empty`);
+    return value;
   }
   if (key === 'fsrs_parameters') {
     if (value === null) return null;
