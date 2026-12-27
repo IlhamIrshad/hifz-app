@@ -1,7 +1,7 @@
 import { el, fill, loadMeta, toast } from './util.js';
 import { after, readyOffline, switchTo, watchForUpdates } from './offline.js';
 import { keepUp, tidyNotices } from './remind.js';
-import { countPages, device, downloadPages, fetchPage, installed, isApple, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
+import { carryOnWithPages, countPages, device, fetchPage, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
 
 const FILES = { today: 'home', settings: 'preferences', progress: 'overview', add: 'choose', page: 'place', surah: 'place', practice: 'spots' };
 const UNDER = { review: 'today', done: 'today', page: 'progress', surah: 'progress', reports: 'progress', spots: 'progress', practice: 'progress' };  // which button lights up
@@ -61,6 +61,8 @@ document.addEventListener('error', async e => {
 }, true);
 
 onStatus(showStatus);
+let hadPages = null;
+onStatus(({ pages: p }) => { if (hadPages !== null && hadPages < p.total && p.have >= p.total) toast('The whole mushaf is saved. Every page now opens without internet.'); hadPages = p.counted ? p.have : null; });
 if ('serviceWorker' in navigator) await Promise.race([after(6000), readyOffline(navigator.serviceWorker, { memory: sessionStorage, reload: () => location.reload() })]).catch(e => console.warn('offline support unavailable', e));
 await openDevice();
 await countPages().catch(() => {});
@@ -74,4 +76,4 @@ tidyNotices().catch(() => {});
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tidyNotices().catch(() => {}); });
 if ('serviceWorker' in navigator) watchForUpdates(navigator.serviceWorker, w => { update = w; showUpdate(); })
   .then(look => document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') look(); })).catch(() => {});
-if (device.key && device.pages.have < device.pages.total && !(isApple && !installed)) downloadPages();
+if (device.key) carryOnWithPages();

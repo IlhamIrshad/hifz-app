@@ -3,6 +3,7 @@ import { createApi } from '../core/api.js';
 import { EventLog } from '../core/log.js';
 import { Mushaf } from '../core/mushaf.js';
 import { GitHubSync, SyncError } from '../core/sync.js';
+import { fetchAll, within } from './fetchall.js';
 import * as store from './store.js';
 
 export const REPO = 'hifz-data';
@@ -12,7 +13,7 @@ export const installed = matchMedia('(display-mode: standalone)').matches || nav
 const BASE = document.querySelector('meta[name="github-api"]').content;
 export const OWNER = location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] : 'local';
 
-export const device = { id: null, log: null, api: null, key: null, status: 'starting', message: '', last: null, waiting: false, pages: { have: 0, total: 610, busy: false, problem: '' } };
+export const device = { id: null, log: null, api: null, key: null, status: 'starting', message: '', last: null, waiting: false, pages: { have: 0, total: 610, counted: false, busy: false, paused: false, awake: false, stuck: false, problem: '' } };
 const listeners = new Set();
 export const onStatus = f => { listeners.add(f); return () => listeners.delete(f); };
 const tell = change => { Object.assign(device, change); for (const f of listeners) f(device); };
@@ -96,6 +97,7 @@ async function exchange() {
     await store.set('sync', s.memory);
     await store.set('last-sync', device.last = Date.now());
     tell({ status: 'idle', message: '', waiting: s.unsent(device.id, device.log.own()).length > 0 });
+    carryOnWithPages();
   } catch (e) {
     const kind = e instanceof SyncError ? e.kind : 'other';
     tell({ status: kind === 'offline' ? 'offline' : kind === 'key' || kind === 'missing' ? 'problem' : 'later', message: e.message });
@@ -103,29 +105,39 @@ async function exchange() {
 }
 
 // ------------------------------------------------------------------ mushaf pages
-export async function countPages() { tell({ pages: { ...device.pages, have: (await store.savedPages()).size } }); }
+const setPages = change => tell({ pages: { ...device.pages, ...change } });
+export async function countPages() { setPages({ counted: true, have: (await store.savedPages()).size, paused: !!(await store.get('pages-paused')) }); }
 const pageNumbers = () => [...device.api.state().snap.pages].filter((p, i, a) => p !== a[i - 1]);
-export async function downloadPages() {
-  if (device.pages.busy || !device.key || !device.api) return;
-  tell({ pages: { ...device.pages, busy: true, problem: '' } });
+const FULL = e => e?.name === 'QuotaExceededError' || /quota|storage full/i.test(e?.message || '');
+const savePageFrom = async (s, n) => store.savePage(n, await within(s.file(`pages/${store.pageName(n)}`), 60000));
+
+let screen = null;  // keeps the phone awake while someone is waiting for the download
+const stayAwake = async () => { try { if (device.pages.awake && device.pages.busy && document.visibilityState === 'visible') screen = await navigator.wakeLock?.request('screen'); } catch { /* not allowed: the phone may sleep, and the download carries on afterwards */ } };
+
+// Every page, once. It carries on by itself after a gap in the connection, a locked phone or a closed app.
+export async function downloadPages({ asked = false } = {}) {
+  if (!device.key || !device.api) return;
+  if (asked) { await store.forget('pages-paused'); setPages({ paused: false, awake: true, problem: '' }); stayAwake(); }
+  if (device.pages.busy || device.pages.paused) return;
+  setPages({ busy: true, problem: '' }); stayAwake();
+  let problem = null;
   try {
-    const have = await store.savedPages(), todo = pageNumbers().filter(p => !have.has(p)), s = await sync();
-    let problem = null;
-    const worker = async () => {
-      while (todo.length && !problem) {
-        const n = todo.shift();
-        try { await store.savePage(n, await s.file(`pages/${store.pageName(n)}`)); have.add(n); tell({ pages: { ...device.pages, have: have.size } }); }
-        catch (e) { problem = e; }
-      }
-    };
-    await Promise.all(Array.from({ length: 5 }, worker));
-    if (problem) throw problem;
-    tell({ pages: { ...device.pages, busy: false } });
-  } catch (e) { tell({ pages: { ...device.pages, busy: false, problem: e.message } }); }
+    const have = await store.savedPages(), s = await sync();
+    problem = await fetchAll(pageNumbers().filter(p => !have.has(p)), async n => { await savePageFrom(s, n); have.add(n); setPages({ have: have.size }); },
+      { stopped: () => device.pages.paused, hopeless: e => FULL(e) || ['key', 'missing'].includes(e.kind) });
+  } catch (e) { problem = e; }
+  const lasting = problem && (FULL(problem) || ['key', 'missing'].includes(problem.kind));
+  setPages({ busy: false, awake: false, stuck: !!lasting, problem: !problem ? '' : FULL(problem) ? 'This phone is out of space. Free up about 150 MB, then try again.' : lasting ? problem.message : 'The connection dropped. It carries on by itself when there is internet.' });
+  screen?.release?.().catch(() => {}); screen = null;
 }
+export async function pausePages() { await store.set('pages-paused', true); setPages({ paused: true }); }
+// Called after every successful sync, so about once a minute while the app is open, and when it comes back into view.
+const allowed = () => !(isApple && !installed);  // in Safari itself, iPhones may throw the pages away again
+export function carryOnWithPages() { const p = device.pages; if (allowed() && p.counted !== false && p.have < p.total && !p.busy && !p.paused && !p.stuck) downloadPages(); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { stayAwake(); if (device.status !== 'starting') carryOnWithPages(); } });
 // A page that isn't on the device yet: fetch just that one, then show it.
 const fetching = new Map();
 export function fetchPage(n) {
-  if (!fetching.has(n)) fetching.set(n, (async () => { const s = await sync(); await store.savePage(n, await s.file(`pages/${store.pageName(n)}`)); await countPages(); })().finally(() => setTimeout(() => fetching.delete(n), 5000)));
+  if (!fetching.has(n)) fetching.set(n, (async () => { const s = await sync(); await savePageFrom(s, n); await countPages(); })().finally(() => setTimeout(() => fetching.delete(n), 5000)));
   return fetching.get(n);
 }

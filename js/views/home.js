@@ -4,6 +4,7 @@ import { canRecord, tidy } from '../recorder.js';
 import { inARow, star, weekRow } from '../star.js';
 import { reciteNew } from './choose.js';
 import { passageName } from '../../core/reminders.js';
+import { pagesBox } from '../pagesbox.js';
 import { badge } from '../remind.js';
 import { forecastBlock, passageCard, planActions } from './today.js';
 
@@ -58,7 +59,7 @@ export async function render(root) {
   fill(root, el('div', { class: 'home' }, [
     streakBlock(s),
     s.on_break ? el('div', { class: 'notice held' }, [el('p', {}, `On a break since ${fmtDate(s.break_since, { day: 'numeric', month: 'long' })}. Your run is held and reminders are off.`), el('button', { onclick: back }, 'End the break')]) : null,
-    progress(t),
+    pagesBox(), progress(t),
     open.length ? nextBlock(open[0], t.date)
       : el('section', { class: 'next' }, !t.in_schedule
         ? [el('h2', {}, 'Your schedule is empty'), el('p', {}, 'Add a page you have revised properly to start.'), el('a', { class: 'btn primary big', href: '#/add' }, 'Add a page')]

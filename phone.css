@@ -104,3 +104,6 @@ a.pg:focus-visible, a.pg:hover { outline: 2px solid var(--ink); outline-offset: 
 .pair { display: grid; } .pair small { color: var(--soft); } .mixed { display: grid; gap: 12px; }
 .ask { font-size: 24px; margin: 20px 0 12px; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .home > .crumbs + .through-bar { margin-top: 0; } .home button.big { margin-top: 14px; }
+
+/* saving the mushaf */
+.pages-box { background: var(--panel); border-radius: 16px; padding: 16px 18px; margin-top: 18px; display: grid; gap: 8px; justify-items: start; } .pages-box .through-words { width: 100%; } .pages-box .through-words span { white-space: nowrap; } .pages-box progress { width: 100%; } .pages-box p { margin: 0; }
