@@ -2,6 +2,7 @@
 import { api, el, fill, fmtDate, fmtPages, labelOf, toast } from '../util.js';
 import { canRecord, tidy } from '../recorder.js';
 import { inARow, star, weekRow } from '../star.js';
+import { reciteNew } from './choose.js';
 import { passageName } from '../../core/reminders.js';
 import { badge } from '../remind.js';
 import { forecastBlock, passageCard, planActions } from './today.js';
@@ -33,6 +34,12 @@ function nextBlock(p, today) {
     el('a', { class: 'btn primary big', href: `#/review/${p.id}` }, 'Start')]);
 }
 
+// The next piece of new material, when there is room for it.
+function offerBlock(o) {
+  const go = el('button', { class: 'big', onclick: () => reciteNew({ start: o.start.ref, end: o.end.ref }, go) }, 'Recite and add');
+  return el('section', { class: 'next offer' }, [el('small', {}, 'New, from your list'), el('h2', {}, o.name), el('p', {}, `${o.ayahs} ayah${o.ayahs === 1 ? '' : 's'}, ${o.length}. There is room for it today.`), go]);
+}
+
 const row = (p, side) => el('li', {}, el('a', { href: `#/review/${p.id}` }, [el('b', {}, passageName(p)), el('span', {}, side)]));
 const tally = t => [`${t.good} Good`, t.hard ? `${t.hard} Hard` : null, t.again ? `${t.again} Again` : null].filter(Boolean).join(', ');
 
@@ -58,6 +65,7 @@ export async function render(root) {
         : [el('h2', {}, done.length ? 'That’s everything for today' : 'Nothing is due today'),
           el('p', {}, done.length ? 'Come back tomorrow, or recite one more.' : 'So today can’t break your run. Recite an extra passage if you like.'), el('button', { class: 'big', onclick: extra }, 'Extra passage')]),
     open.length > 1 ? el('ul', { class: 'later' }, open.slice(1).map(p => row(p, p.stop.length))) : null,
+    t.offer ? offerBlock(t.offer) : null,
     done.length ? el('section', {}, [el('h2', {}, 'Done today'), el('ul', { class: 'later finished' }, done.map(p => row(p, tally(p.tally))))]) : null,
     el('details', { class: 'plan' }, [el('summary', {}, 'Plan and forecast'),
       el('p', { class: 'muted' }, `${fmtPages(t.planned_pages)} of your ${t.budget_pages}-page budget planned${t.backlog_pages > 0 ? `. Backlog: ${fmtPages(t.backlog_pages)}` : ''}.`),

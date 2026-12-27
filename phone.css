@@ -85,4 +85,14 @@ a.pg:focus-visible, a.pg:hover { outline: 2px solid var(--ink); outline-offset: 
 .sheet-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 22px 0 10px; } .sheet-top .key { margin: 0; } .sheet-top button { flex: none; }
 .sheets { display: grid; gap: 14px; margin-bottom: 12px; } .sheets .page { width: 100%; } .sheets.covered img { filter: blur(9px); }
 .ay.st rect { stroke: none; } .ay.st.strong rect { fill: rgba(29, 95, 168, 0.26); } .ay.st.holding rect { fill: rgba(143, 189, 236, 0.36); } .ay.st.due rect { fill: rgba(242, 193, 78, 0.42); }
-.home > .plan { margin-top: 14px; } .plan details { margin-left: 4px; } .home section > h2 { margin-top: 26px; }
+.home > .plan { margin-top: 14px; } .plan details { margin-left: 4px; } .home section:not(.next) > h2 { margin-top: 26px; }
+
+/* add */
+.fit { display: flex; gap: 8px; align-items: baseline; margin: 8px 0 0; } .fit::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--good); flex: none; } .fit.over::before { background: var(--hard); } .next .fit { color: var(--ink); }
+.quiet-link { display: block; text-align: center; padding: 12px 0 0; text-decoration: none; }
+.next.offer { background: none; border: 1px solid var(--line); }
+.finder input { width: 100%; min-height: 48px; border-radius: 12px; margin-bottom: 8px; }
+.juz { border-bottom: 1px solid var(--line); } .juz > summary { display: flex; justify-content: space-between; gap: 12px; align-items: center; min-height: 48px; font-size: 16px; color: var(--ink); margin: 0; padding: 0 2px; list-style: none; } .juz > summary::-webkit-details-marker { display: none; } .juz > summary b { font-weight: 400; } .juz > summary span { color: var(--soft); font-size: 15px; } .juz > summary span::after { content: ' ▾'; } .juz[open] > summary span::after { content: ' ▴'; } .juz .later { margin: 0 0 10px 12px; } .juz .later li:last-child a { border-bottom: 0; }
+.mark { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); flex: none; } .mark.full { background: #1d5fa8; border-color: #1d5fa8; } .mark.part { background: linear-gradient(90deg, #1d5fa8 50%, transparent 50%); border-color: #1d5fa8; }
+.edit li { align-items: center; padding: 5px 2px; } .edit span { display: flex; gap: 6px; } .edit button { min-width: 44px; justify-content: center; padding: 4px 8px; }
+.manage { margin-top: 16px; }

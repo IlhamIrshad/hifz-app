@@ -3,6 +3,24 @@ import { api, fill, el, fmtPages, labelOf, META, toast } from '../util.js';
 import { loadLines } from '../charts.js';
 import { pageView } from '../mushaf.js';
 
+// pause, resume or remove what is already scheduled in this selection
+export function scheduleButtons(p, q, redraw) {
+  const act = (action, n, label, ask) => n ? el('button', { onclick: async () => {
+    if (ask && !confirm(ask)) return;
+    try {
+      const r = await api('/api/schedule', { method: 'POST', body: { action, ...q } });
+      const done = { pause: 'Paused', resume: 'Resumed', remove: 'Removed' }[action];
+      toast(`${done} ${r.ayahs} ayah${r.ayahs === 1 ? '' : 's'}` + (r.dropped_passages ? `; ${r.dropped_passages} planned passage${r.dropped_passages === 1 ? '' : 's'} dropped` : ''));
+      redraw();
+    } catch (e) { toast(e.message, 'error'); }
+  } }, `${label} ${n} ayah${n === 1 ? '' : 's'}`) : null;
+  return [
+    act('pause', p.already, 'Pause'),
+    act('resume', p.paused, 'Resume'),
+    act('remove', p.already + p.paused, 'Remove', 'Remove these ayahs from your schedule? Their review history is kept, but if you add them again they start afresh. To stop them for a while and keep their place, use Pause.'),
+  ];
+}
+
 export async function render(root, params) {
   const st = { mode: params.get('start') ? 'range' : 'page', page: +(params.get('page') || 0) || null };
   const out = el('div');
@@ -43,24 +61,6 @@ export async function render(root, params) {
     return { start: `${fromS.value}:${fromA.value}`, end: `${toS.value}:${toA.value}` };
   }
 
-  // pause, resume or remove what is already scheduled in this selection
-  function manage(p, q) {
-    const act = (action, n, label, ask) => n ? el('button', { onclick: async () => {
-      if (ask && !confirm(ask)) return;
-      try {
-        const r = await api('/api/schedule', { method: 'POST', body: { action, ...q } });
-        const done = { pause: 'Paused', resume: 'Resumed', remove: 'Removed' }[action];
-        toast(`${done} ${r.ayahs} ayah${r.ayahs === 1 ? '' : 's'}` + (r.dropped_passages ? `; ${r.dropped_passages} planned passage${r.dropped_passages === 1 ? '' : 's'} dropped` : ''));
-        preview();
-      } catch (e) { toast(e.message, 'error'); }
-    } }, `${label} ${n} ayah${n === 1 ? '' : 's'}`) : null;
-    return [
-      act('pause', p.already, 'Pause'),
-      act('resume', p.paused, 'Resume'),
-      act('remove', p.already + p.paused, 'Remove', 'Remove these ayahs from your schedule? Their review history is kept, but if you add them again they start afresh. To stop them for a while and keep their place, use Pause.'),
-    ];
-  }
-
   async function preview() {
     const q = query();
     if (!q) return;
@@ -80,7 +80,7 @@ export async function render(root, params) {
         el('br'), el('span', { class: 'muted' }, `Added in the last 7 days: ${fmtPages(p.added_last_7_days)}${p.cap ? ` (cap ${p.cap} per week)` : ''}`)]),
       ...p.warnings.map(w => el('p', { class: 'notice' }, w)),
       p.blocked ? el('p', { class: 'notice block' }, p.blocked) : null,
-      el('div', { class: 'actions' }, [p.new_count ? go : null, ...manage(p, q)]),
+      el('div', { class: 'actions' }, [p.new_count ? go : null, ...scheduleButtons(p, q, preview)]),
       el('h2', {}, 'Forecast daily load, next 30 days'),
       el('p', { class: 'muted' }, 'A new page costs several extra reviews in its first weeks. This is what the planner would schedule each day, with no daily cap, if every review passed.'),
       loadLines(p.forecast, p.budget_pages, [

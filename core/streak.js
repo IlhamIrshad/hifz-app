@@ -98,6 +98,7 @@ export function finishFacts(st, mushaf, p, today, { left, leftLength, most = 3 }
 }
 
 export function pagesText(pages) {
+  if (pages < 0.3) return 'a few lines';
   const halves = Math.max(1, Math.round(pages * 2)), whole = Math.floor(halves / 2);
   return whole ? `${whole}${halves % 2 ? '½' : ''} ${halves === 2 ? 'page' : 'pages'}` : 'half a page';
 }

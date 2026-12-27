@@ -3,7 +3,7 @@ import { after, readyOffline, switchTo, watchForUpdates } from './offline.js';
 import { keepUp, tidyNotices } from './remind.js';
 import { countPages, device, downloadPages, fetchPage, installed, isApple, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
 
-const FILES = { today: 'home', settings: 'preferences', progress: 'overview', page: 'place', surah: 'place' };
+const FILES = { today: 'home', settings: 'preferences', progress: 'overview', add: 'choose', page: 'place', surah: 'place' };
 const UNDER = { review: 'today', done: 'today', page: 'progress', surah: 'progress', reports: 'progress' };  // which button lights up
 const NAMED = new Set(['review', 'done', 'page', 'surah']);  // screens about one thing: #/page/603
 const VIEWS = Object.fromEntries(['today', 'review', 'done', 'add', 'progress', 'page', 'surah', 'reports', 'settings', 'sync'].map(v => [v, async () => { const m = await import(`./views/${FILES[v] || v}.js`); return m[v] || m; }]));

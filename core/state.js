@@ -13,6 +13,7 @@
 //   drop      {pid}
 //   schedule  {action: pause|resume|remove, start, end}
 //   config    {changes}
+//   queue     {items: [[start, end]]}                                        new material lined up, in order (latest wins)
 //   break     {on, day}                                                      hold the run of days while ill or travelling
 //   reminders {on, sub, tz}                                                  whether, and how, to remind this device
 import { DEFAULTS } from './config.js';
@@ -54,7 +55,7 @@ export function buildState(mushaf, events) {
   const practised = new Map();  // day -> the submissions made on it
   const free = new Set();       // days with nothing to revise
   const breaks = [], reminders = new Map();
-  let order = 0, submissions = 0;
+  let order = 0, submissions = 0, queue = [];
 
   const touches = (p, a, b) => p.start <= b && a <= p.end;
   for (const e of ordered) {
@@ -88,6 +89,7 @@ export function buildState(mushaf, events) {
       if (p?.status === 'open') p.status = 'dropped';
     } else if (e.type === 'break') breaks.push(e);
     else if (e.type === 'reminders') reminders.set(e.dev, e);
+    else if (e.type === 'queue') queue = e.items;
     else if (e.type === 'submit') {
       const back = undone.get(e.id);  // taken back the same day, it never happened; later, the day was still revised
       if (!back || (back.day && back.day > e.day)) {
@@ -153,5 +155,5 @@ export function buildState(mushaf, events) {
     s: new Float64Array(n).fill(1), last: new Int32Array(n), due: new Int32Array(n), relearning: new Uint8Array(n) };
   cards.forEach((c, i) => { if (c) { snap.s[i] = c.s; snap.last[i] = c.last; snap.due[i] = c.due; snap.relearning[i] = c.state !== REVIEW ? 1 : 0; } });
   return { cfg, sched, cards, snap, scheduled, paused, added, passages, history, reviews, runs, planned, duplicates,
-    practised, free, breaks, reminders, submissions };
+    practised, free, breaks, reminders, submissions, queue };
 }

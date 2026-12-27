@@ -5,6 +5,7 @@ import { forecast, planToday } from './planner.js';
 import { AGAIN, DEFAULT_PARAMETERS } from './fsrs.js';
 import { GRADE, NAME, buildState, combine, emptyDraft, planPid } from './state.js';
 import { overview, place, scheduledRuns } from './insights.js';
+import { direction, juzParts, nextPiece, room, upNext } from './upnext.js';
 import { finishFacts, pagesText, slipsIn, streak } from './streak.js';
 
 const round = (x, d) => { const k = 10 ** d; return Math.round((x + Number.EPSILON) * k) / k; };
@@ -131,7 +132,9 @@ export function createApi(mushaf, log, { today = null } = {}) {
     t.passages.push(...[...st.passages.values()].filter(p => p.status === 'submitted' && p.finished === day && p.date !== day).map(summary));
     for (const p of open) p.slips = p.kind === 'add' ? 0 : slipsIn(st, p.start.id, p.end.id).length;
     const left = open.reduce((n, p) => n + p.pages_len, 0);
-    return { ...t, streak: streak(st, day), done: t.passages.length - open.length, left_pages: round(left, 2), left_length: left ? pagesText(left) : null };
+    // the next piece of new material, once there is room for it
+    const offered = st.queue.length ? next(day) : null, offer = offered?.listed.length && offered.room.ok ? { ...offered.pieces[0], left: offered.left } : null;
+    return { ...t, offer, streak: streak(st, day), done: t.passages.length - open.length, left_pages: round(left, 2), left_length: left ? pagesText(left) : null };
   }
   function finish(pid, day) {
     const p = submitted(pid), t = home(day), left = t.passages.length - t.done;
@@ -220,9 +223,39 @@ export function createApi(mushaf, log, { today = null } = {}) {
       budget_pages: budget, added_last_7_days: round(week, 2), cap, warnings, blocked,
     };
   }
+  // ---------------------------------------------------- new material lined up
+  const piece = ([a, b]) => {
+    const pages = mushaf.lines(a, b) / lpp(), s = mushaf.surahs[mushaf.surah[a - 1] - 1], whole = a === s.first_ayah && b === s.first_ayah + s.ayahs - 1;
+    return { start: mushaf.brief(a), end: mushaf.brief(b), name: whole ? s.name : `${s.name} ${mushaf.ref(a)} to ${mushaf.no[b - 1]}`, surah: s.id, whole, ayahs: b - a + 1, pages: round(pages, 2), length: pagesText(pages) };
+  };
+  function roomFor([a, b], day) {
+    const [begun] = openAdds();
+    if (begun) return { ok: false, why: `You’ve started ${piece([begun.start, begun.end]).name}. It’s on Today, waiting to be graded.` };
+    const st = state(), fresh = []; let week = 0;
+    for (let id = a; id <= b; id++) if (!st.scheduled[id - 1] && !st.paused[id - 1]) fresh.push(id);
+    for (let i = 0; i < mushaf.n; i++) if (st.scheduled[i] && st.added[i] >= toDay(day) - 6) week += mushaf.lengths[i];
+    if (!st.planned.has(day)) plan(day, false);
+    return room(state(), day, { onBreak: streak(state(), day).on_break, planned: takenAndUsed(day).used / lpp(), pages: fresh.reduce((t, id) => t + mushaf.lengths[id - 1], 0) / lpp(), week: week / lpp(), load: () => loads(day, fresh) });
+  }
+  function next(day) {
+    const u = upNext(state(), mushaf);
+    return { pieces: u.pieces.map(piece), listed: u.listed.map(piece), left: u.left, from: u.from, backwards: direction(state(), mushaf) < 0, room: u.pieces.length ? roomFor(u.pieces[0], day) : null };
+  }
+  function lineUp(body) {
+    const st = state(), items = [];
+    for (const x of body.items || []) {
+      const ranges = x.juz ? juzParts(st, mushaf, Math.min(30, Math.max(1, Math.trunc(+x.juz)))) : [mushaf.range(x)];
+      for (const [a, b] of ranges) if (nextPiece(st, mushaf, [a, b]) && !items.some(([c, d]) => c <= a && b <= d)) items.push([a, b]);
+    }
+    if (JSON.stringify(items) !== JSON.stringify(st.queue)) log.append('queue', { items });
+    return { listed: items.map(piece) };
+  }
+  const openAdds = () => [...state().passages.values()].filter(p => p.kind === 'add' && p.status === 'open');
   function add(sel, day) {
     const p = addPreview(sel, day);
     if (p.blocked) throw new UserError(p.blocked);
+    const begun = sel.resume && openAdds().find(x => x.start === p.start.id && x.end === p.end.id);  // started before and not graded yet
+    if (begun) return { passage_id: begun.id };
     return { passage_id: `add.${log.append('newadd', { day, start: p.start.id, end: p.end.id }).id}` };
   }
   function changeSchedule(body) {
@@ -310,6 +343,8 @@ export function createApi(mushaf, log, { today = null } = {}) {
       if (key === 'GET page') { mushaf.pageInfo(+b); return place(state(), mushaf, day, { page: +b }); }
       if (key === 'GET surah') { mushaf.id(+b, 1); return place(state(), mushaf, day, { surah: +b }); }
       if (key === 'POST recite') return pick(body, day);
+      if (key === 'GET next') return next(day);
+      if (key === 'PUT queue') return lineUp(body);
       if (key === 'POST break') {
         if (typeof body.on !== 'boolean') throw new UserError('say whether the break is on');
         if (streak(state(), day).on_break !== body.on) log.append('break', { on: body.on, day });

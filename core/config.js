@@ -8,6 +8,7 @@ export const DEFAULTS = Object.freeze({
   weight_noise: 0, end_at_page_or_surah: true, daily_budget_pages: 5, new_pages_per_week_cap: null, day_starts_at_hour: 4,
   forecast_days: 30, min_reviews_for_refit: 512, calibration_bin_width: 0.05, calibration_min_r: 0.7,
   rest_day_every: 7, rest_days_max: 2, reminder_time: '17:30', last_call_time: '21:30',
+  new_piece_pages: 1, new_pieces_per_day: 1,
 });
 
 const RULES = {
@@ -16,6 +17,7 @@ const RULES = {
   daily_budget_pages: [0.5, 100], day_starts_at_hour: [0, 23, true], forecast_days: [7, 365, true],
   min_reviews_for_refit: [1, 1e7, true], calibration_bin_width: [0.01, 0.5], calibration_min_r: [0, 0.99],
   rest_day_every: [2, 60, true], rest_days_max: [0, 30, true],
+  new_piece_pages: [0.5, 10], new_pieces_per_day: [1, 20, true],
 };
 const empty = v => v === null || v === undefined || v === '';
 
