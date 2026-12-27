@@ -63,6 +63,9 @@ export class GitHubSync {
     return this.#call(`/git/blobs/${sha}`, { accept: RAW });
   }
 
+  // Ask a job in the repository to run now.
+  async dispatch(type, payload) { await this.#call('/dispatches', { method: 'POST', body: { event_type: type, client_payload: payload } }); }
+
   // Events in files that changed since they were last read. Call `done()` once they are safely stored.
   async pull() {
     await this.#refreshTree();

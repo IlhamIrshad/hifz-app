@@ -1,5 +1,5 @@
 // Keeps the app on the device so it opens without internet. The build fills in the version and the file list.
-const VERSION = '8eb9cf993c47', FILES = ["app.css","core/api.js","core/config.js","core/days.js","core/fsrs.js","core/log.js","core/mushaf.js","core/picker.js","core/planner.js","core/repeatable.js","core/state.js","core/streak.js","core/sync.js","icons/icon-180.png","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable.png","index.html","js/app.js","js/charts.js","js/device.js","js/dom.js","js/listen.js","js/mushaf.js","js/offline.js","js/recorder.js","js/star.js","js/store.js","js/util.js","js/views/add.js","js/views/done.js","js/views/home.js","js/views/preferences.js","js/views/progress.js","js/views/reports.js","js/views/review.js","js/views/settings.js","js/views/sync.js","js/views/today.js","manifest.webmanifest","phone.css"], SHELL = `hifz-app-${VERSION}`, PAGES = 'hifz-pages';
+const VERSION = '5f5578ed97d6', FILES = ["app.css","core/api.js","core/config.js","core/days.js","core/fsrs.js","core/log.js","core/mushaf.js","core/picker.js","core/planner.js","core/reminders.js","core/repeatable.js","core/state.js","core/streak.js","core/sync.js","icons/icon-180.png","icons/icon-192.png","icons/icon-512.png","icons/icon-maskable.png","index.html","js/app.js","js/charts.js","js/device.js","js/dom.js","js/listen.js","js/mushaf.js","js/offline.js","js/recorder.js","js/remind.js","js/star.js","js/store.js","js/util.js","js/views/add.js","js/views/done.js","js/views/home.js","js/views/preferences.js","js/views/progress.js","js/views/reports.js","js/views/review.js","js/views/settings.js","js/views/sync.js","js/views/today.js","manifest.webmanifest","phone.css"], SHELL = `hifz-app-${VERSION}`, PAGES = 'hifz-pages';
 
 self.addEventListener('install', e => e.waitUntil(caches.open(SHELL).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));
 self.addEventListener('activate', e => e.waitUntil((async () => {
@@ -7,6 +7,35 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
   await self.clients.claim();
 })()));
 self.addEventListener('message', e => { if (e.data === 'use-new-version') self.skipWaiting(); });
+
+// ------------------------------------------------------------------ reminders
+// Has this device got a passage for that day that the sender could not know about yet?
+const revisedHere = day => new Promise(ok => {
+  const r = indexedDB.open('hifz', 1);
+  r.onupgradeneeded = () => r.transaction.abort();  // nothing stored here: leave it that way
+  r.onerror = () => ok(false);
+  r.onsuccess = () => {
+    const q = r.result.transaction('events').objectStore('events').getAll();
+    q.onerror = () => { r.result.close(); ok(false); };
+    q.onsuccess = () => { r.result.close(); const undone = new Set(q.result.filter(e => e.type === 'undo').map(e => e.target)); ok(q.result.some(e => e.type === 'submit' && e.day === day && !undone.has(e.id))); };
+  };
+});
+self.addEventListener('push', e => e.waitUntil((async () => {
+  let m = {};
+  try { m = e.data.json(); } catch { /* shown as a plain reminder */ }
+  if (!m.test && m.day && await revisedHere(m.day).catch(() => false)) m = { ...m, title: 'Today is already done', body: 'Open Hifz with internet so your revision syncs.', left: undefined };
+  // every push has to show something, or the phone takes the permission away
+  await self.registration.showNotification(m.title || 'Hifz', { body: m.body || 'Your next passage is ready.', tag: `hifz-${m.kind || 'note'}`, icon: 'icons/icon-192.png', lang: 'en' });
+  if (m.left >= 0) await self.navigator.setAppBadge?.(m.left).catch(() => {});
+})()));
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const [open] = await self.clients.matchAll({ type: 'window' });
+    if (open) await open.focus().catch(() => {}); else await self.clients.openWindow(self.registration.scope);
+  })());
+});
+
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;

@@ -1,10 +1,12 @@
 // After a passage: the run ticks up on the first one of the day, then what this passage changed.
 import { api, el, fill, toast } from '../util.js';
+import { badge } from '../remind.js';
 import { inARow, star, weekRow } from '../star.js';
 
 export async function render(root, pid) {
   const f = await api(`/api/passages/${encodeURIComponent(pid)}/finish`), s = f.streak, first = f.first_today;
   const big = star('on', first ? s.days - 1 : s.days), total = f.done + f.left;
+  badge(f.left);
   const more = async () => {
     try {
       const { planned } = await api('/api/plan', { method: 'POST', body: { extra: true } });

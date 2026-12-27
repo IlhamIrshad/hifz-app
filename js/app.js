@@ -1,5 +1,6 @@
 import { el, fill, loadMeta, toast } from './util.js';
 import { after, readyOffline, switchTo, watchForUpdates } from './offline.js';
+import { keepUp, tidyNotices } from './remind.js';
 import { countPages, device, downloadPages, fetchPage, installed, isApple, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
 
 const FILES = { today: 'home', settings: 'preferences' };
@@ -61,6 +62,9 @@ onRemoteChange(() => { if (['today', 'progress', 'reports'].includes(shown)) rou
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && device.api && shown === 'today' && device.api.day() !== shownDay) route(); });
 addEventListener('hashchange', route);
 await route();
+if (device.api) keepUp().catch(e => console.warn('reminders', e));
+tidyNotices().catch(() => {});
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tidyNotices().catch(() => {}); });
 if ('serviceWorker' in navigator) watchForUpdates(navigator.serviceWorker, w => { update = w; showUpdate(); })
   .then(look => document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') look(); })).catch(() => {});
 if (device.key && device.pages.have < device.pages.total && !(isApple && !installed)) downloadPages();

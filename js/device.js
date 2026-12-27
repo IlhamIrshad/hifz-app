@@ -53,6 +53,9 @@ export async function answer(path, options) {
 
 const sync = async () => new GitHubSync({ owner: OWNER, repo: REPO, key: device.key, base: BASE, memory: (await store.get('sync')) || {} });
 
+export const syncFile = async path => (await sync()).file(path);
+export const tellGitHub = async (type, payload) => (await sync()).dispatch(type, payload);
+
 // Try a new key; keep it only if it opens the private repository.
 export async function connect(key) {
   const s = new GitHubSync({ owner: OWNER, repo: REPO, key, base: BASE });

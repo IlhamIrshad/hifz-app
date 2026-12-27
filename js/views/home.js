@@ -2,15 +2,12 @@
 import { api, el, fill, fmtDate, fmtPages, labelOf, toast } from '../util.js';
 import { canRecord, tidy } from '../recorder.js';
 import { inARow, star, weekRow } from '../star.js';
+import { passageName } from '../../core/reminders.js';
+import { badge } from '../remind.js';
 import { forecastBlock, passageCard, planActions } from './today.js';
 
 const days = n => `${n} day${n === 1 ? '' : 's'}`;
 const upper = s => s[0].toUpperCase() + s.slice(1);
-// "Al-Humazah to An-Nas" for whole surahs, otherwise where it starts.
-export function nameOf(p) {
-  if (p.start.ayah !== 1 || p.stop.kind !== 'surah') return labelOf(p.start);
-  return p.start.surah === p.end.surah ? p.start.name : `${p.start.name} to ${p.end.name}`;
-}
 
 function streakBlock(s) {
   const rest = s.rest_days ? `${s.rest_days} rest day${s.rest_days === 1 ? '' : 's'} saved` : s.to_next_rest ? `${days(s.to_next_rest)} to your ${s.rest_name} rest day` : '';
@@ -36,12 +33,13 @@ function nextBlock(p, today) {
     el('a', { class: 'btn primary big', href: `#/review/${p.id}` }, 'Start')]);
 }
 
-const row = (p, side) => el('li', {}, el('a', { href: `#/review/${p.id}` }, [el('b', {}, nameOf(p)), el('span', {}, side)]));
+const row = (p, side) => el('li', {}, el('a', { href: `#/review/${p.id}` }, [el('b', {}, passageName(p)), el('span', {}, side)]));
 const tally = t => [`${t.good} Good`, t.hard ? `${t.hard} Hard` : null, t.again ? `${t.again} Again` : null].filter(Boolean).join(', ');
 
 export async function render(root) {
   const reload = () => render(root), t = await api('/api/home'), s = t.streak;
   const open = t.passages.filter(p => p.status === 'open'), done = t.passages.filter(p => p.status !== 'open');
+  badge(open.length);
   if (canRecord()) tidy(open.map(p => p.id)).catch(() => {});
   const extra = async () => {
     try {
@@ -52,7 +50,7 @@ export async function render(root) {
   const back = async () => { await api('/api/break', { method: 'POST', body: { on: false } }); toast('Welcome back'); reload(); };
   fill(root, el('div', { class: 'home' }, [
     streakBlock(s),
-    s.on_break ? el('div', { class: 'notice held' }, [el('p', {}, `On a break since ${fmtDate(s.break_since, { day: 'numeric', month: 'long' })}. Your run is held.`), el('button', { onclick: back }, 'End the break')]) : null,
+    s.on_break ? el('div', { class: 'notice held' }, [el('p', {}, `On a break since ${fmtDate(s.break_since, { day: 'numeric', month: 'long' })}. Your run is held and reminders are off.`), el('button', { onclick: back }, 'End the break')]) : null,
     progress(t),
     open.length ? nextBlock(open[0], t.date)
       : el('section', { class: 'next' }, !t.in_schedule
