@@ -1,7 +1,8 @@
 // The recording controls: a box to record in while reciting from memory, and a player to check it against the page.
 import { el, fill, toast } from './dom.js';
-import { canRecord, erase, load, record, soundFor } from './recorder.js';
+import { bring, canRecord, erase, load, record, soundFor } from './recorder.js';
 
+const HEADPHONES = /airpods|buds|beats|bluetooth|headset|hands.?free|headphone/i;  // their microphones sound muffled while they also play
 const BACK_SECONDS = 5, SPEEDS = [1, 1.25, 1.5, 2], NOTHING_HEARD_AFTER = 2;
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
@@ -11,24 +12,39 @@ export async function hush() { const a = active; active = null; await a?.(); }
 globalThis.addEventListener?.('hashchange', hush);
 
 // onChange(state) is told 'none', 'recording' or 'saved'. finish() stops a running recording and waits until it is saved.
-export async function recordBox(pid, span, onChange) {
+// `more`: something to show under the button before recording starts.
+export async function recordBox(pid, span, onChange, more = null) {
   const box = el('section', { class: 'record', 'aria-label': 'Record your recitation' });
   let running = null, timer = 0, lock = null;
-  if (!canRecord()) { onChange('none'); return { box: null, finish: async () => {} }; }
+  if (!canRecord()) { onChange('none'); return { box: null, finish: async () => {}, seconds: () => null }; }
 
   const stayAwake = async () => { try { lock = await navigator.wakeLock?.request('screen'); } catch { /* the screen may dim */ } };
   const onVisible = () => { if (running && document.visibilityState === 'visible') stayAwake(); };
+
+  // A file recorded in another app. It has to be one that this browser can play.
+  const file = el('input', { type: 'file', accept: 'audio/*', hidden: true, 'aria-hidden': 'true', tabindex: '-1' });
+  file.addEventListener('change', async () => {
+    const f = file.files[0]; if (!f) return;
+    const url = URL.createObjectURL(f), probe = new Audio();
+    try {
+      const seconds = await new Promise((ok, no) => { probe.onloadedmetadata = () => ok(probe.duration); probe.onerror = () => no(new Error('This file can’t be played here. Try another one, or record in Hifz.')); probe.src = url; });
+      await bring(pid, span, f, Number.isFinite(seconds) ? seconds : 0); toast('Recording added');
+    } catch (e) { toast(e.message, 'error'); } finally { URL.revokeObjectURL(url); file.value = ''; }
+    await idle();
+  });
+  const other = () => [el('button', { class: 'small', onclick: () => file.click() }, 'Use a recording from another app'), file];
 
   async function idle() {
     const saved = await load(pid, span).catch(() => null);
     fill(box, saved ? [
       el('p', {}, [el('b', {}, `Recording saved, ${clock(saved.seconds)}.`), ' Check it against the mushaf, or record again to replace it.']),
       saved.silent ? el('p', { class: 'notice block' }, 'This recording may be silent. Play a few seconds on the next screen to check.') : null,
-      el('button', { onclick: start }, 'Record again'),
-    ] : [
+      el('button', { onclick: start }, 'Record again'), other(),
+    ].flat() : [
       el('button', { onclick: start }, [el('i', { class: 'rec-dot', 'aria-hidden': 'true' }), 'Record my recitation']),
       el('p', { class: 'muted' }, 'Play it back against the page to catch slips you didn’t notice. It stays on this device and is deleted when you submit.'),
-    ]);
+      other(), more,
+    ].flat());
     onChange(saved ? 'saved' : 'none');
   }
 
@@ -51,7 +67,7 @@ export async function recordBox(pid, span, onChange) {
       el('i', { class: 'rec-dot on', 'aria-hidden': 'true' }), el('span', {}, 'Recording'), time,
       el('span', { class: 'level', 'aria-hidden': 'true' }, bar),
       el('button', { class: 'small', onclick: async () => { await running?.stop(); await erase(pid); await idle(); } }, 'Discard'),
-    ]), quiet, trouble);
+    ]), quiet, HEADPHONES.test(running.mic) ? el('p', { class: 'muted' }, `Recording through ${running.mic}. Headphone microphones often sound muffled, so take them off if you can.`) : null, trouble);
     active = finish;
     document.addEventListener('visibilitychange', onVisible);
     stayAwake();
@@ -67,7 +83,7 @@ export async function recordBox(pid, span, onChange) {
   async function finish() { await running?.stop(); }
 
   await idle();
-  return { box, finish };
+  return { box, finish, seconds: () => running?.seconds() ?? null };
 }
 
 // The player for a saved recording, or null when there is none.
@@ -78,7 +94,7 @@ export async function player(pid, span) {
   let speed = SPEEDS.indexOf(+localStorage.playbackSpeed), dragging = false, measuring = false;
   if (speed < 0) speed = 0;
   const total = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : saved.seconds);
-  const out = { played: false, silent: saved.silent };
+  const out = { played: false, silent: saved.silent, filtered: saved.filtered };
 
   async function begin() {
     if (measuring) { measuring = false; audio.currentTime = 0; }

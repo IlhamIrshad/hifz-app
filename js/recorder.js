@@ -1,6 +1,6 @@
 // Records a recitation into this browser's own storage. Nothing here is part of the shared history, so nothing is
 // synced or sent anywhere. The sound is saved every couple of seconds, so a phone call or a closed app loses little.
-const SAVE_EVERY_MS = 2000, BITS_PER_SECOND = 64000, HEARD = 0.01, WAKE_UP_MS = 3000;
+const SAVE_EVERY_MS = 2000, BITS_PER_SECOND = 128000, HEARD = 0.01, WAKE_UP_MS = 3000;
 const TYPES = ['audio/mp4', 'audio/webm'];
 
 export const canRecord = () => !!(globalThis.navigator?.mediaDevices?.getUserMedia && globalThis.MediaRecorder && globalThis.indexedDB);
@@ -30,9 +30,15 @@ export async function load(pid, span, disk = browserDisk) {
   const parts = await disk.parts(pid);
   if (!parts.length || parts[0].span !== span) return null;
   const last = parts[parts.length - 1];
-  return { sound: new Blob(parts.map(p => p.data), { type: last.type }), seconds: last.ms / 1000, silent: last.heard === false };
+  return { sound: new Blob(parts.map(p => p.data), { type: last.type }), seconds: last.ms / 1000, silent: last.heard === false, filtered: parts[0].filtered ?? null };
 }
 export const erase = (pid, disk = browserDisk) => disk.remove(pid);
+// A recording made elsewhere, such as in Voice Memos, takes the place of one made here.
+export async function bring(pid, span, file, seconds, disk = browserDisk) {
+  const data = await file.arrayBuffer();
+  await disk.remove(pid);
+  await disk.put({ pid, n: 0, span, type: file.type || 'audio/mp4', ms: seconds * 1000, heard: null, data });
+}
 // Recordings of passages that are no longer open (submitted on another device, or dropped) are deleted.
 export async function tidy(openPids, disk = browserDisk) {
   for (const pid of await disk.pids()) if (!openPids.includes(pid)) await disk.remove(pid);
@@ -45,18 +51,23 @@ const WHY = {
   NotReadableError: 'The microphone is busy. Close any other app that is using it, then try again.',
 };
 const CUT_OFF = 'The microphone was cut off, so the recording stopped. What you recited until then is saved.';
+// The device's own voice filter, as in a call: on or off, whichever sounded better in the sound check. iPhones only offer
+// Voice Isolation for a microphone that has it on. Kept on this device.
+export const filterOn = () => globalThis.localStorage?.micFilter === 'on';
+export const chooseFilter = on => { localStorage.micFilter = on ? 'on' : 'off'; };
+export const filterChosen = () => !!globalThis.localStorage?.micFilter;
 // iPhones pick the speaker and allow the microphone according to this.
 export function soundFor(use) { try { if (navigator.audioSession) navigator.audioSession.type = use; } catch { /* older browsers */ } }
 
 // Call this straight from a tap. onTrouble gets a message, or '' once the trouble is over. If wanted() turns false while
 // the browser is still asking for permission or the microphone is waking up, it is let go again and the answer is null.
-export async function record(pid, span, { onTrouble = () => {}, onEnd = () => {}, wanted = () => true, disk = browserDisk, now = () => performance.now() } = {}) {
+export async function record(pid, span, { onTrouble = () => {}, onEnd = () => {}, wanted = () => true, disk = browserDisk, now = () => performance.now(), filter = filterOn() } = {}) {
   const level = listenIn();  // has to be created during the tap
   soundFor('play-and-record');
   let stream, recorder;
   const letGo = () => { stream?.getTracks().forEach(t => t.stop()); level.close(); };
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: filter, noiseSuppression: filter, autoGainControl: true } });
     if (!wanted()) { letGo(); soundFor('auto'); return null; }
     const type = TYPES.find(t => MediaRecorder.isTypeSupported(t));
     recorder = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: BITS_PER_SECOND });
@@ -69,16 +80,16 @@ export async function record(pid, span, { onTrouble = () => {}, onEnd = () => {}
   if (!wanted()) { letGo(); soundFor('auto'); return null; }
   await disk.remove(pid);
 
+  const track = stream.getAudioTracks()[0], filtered = track.getSettings?.().echoCancellation ?? null;
   const began = now();
   let n = 0, saving = Promise.resolve(), lost = null, finish, asked = false, ended = false, why = CUT_OFF;
   const finished = new Promise(ok => { finish = ok; });
   recorder.ondataavailable = e => {
     if (!e.data?.size) return;
-    const part = { pid, n: n++, span, type: recorder.mimeType || e.data.type, ms: now() - began, heard: level.heard() };
+    const part = { pid, n: n++, span, type: recorder.mimeType || e.data.type, ms: now() - began, heard: level.heard(), filtered };
     saving = saving.then(async () => { if (!lost) await disk.put({ ...part, data: await e.data.arrayBuffer() }); })
       .catch(() => { lost ??= 'This device’s storage is full, so the rest isn’t being recorded.'; onTrouble(lost); });
   };
-  const track = stream.getAudioTracks()[0];
   track.onmute = () => onTrouble('The microphone was interrupted. Nothing is being recorded at the moment.');
   track.onunmute = () => onTrouble('');
   track.onended = recorder.onerror = () => stop(CUT_OFF);
@@ -99,7 +110,7 @@ export async function record(pid, span, { onTrouble = () => {}, onEnd = () => {}
     return finished;
   }
   recorder.start(SAVE_EVERY_MS);
-  return { stop, seconds: () => (now() - began) / 1000, level: level.now, heard: level.heard };
+  return { stop, seconds: () => (now() - began) / 1000, level: level.now, heard: level.heard, mic: track.label || '' };
 }
 
 // How loud the microphone is right now, to show that it is really picking something up. heard() is null when unknown.

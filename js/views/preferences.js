@@ -102,7 +102,7 @@ export async function render(root) {
   advanced.addEventListener('toggle', () => { render.open = advanced.open; });
   const change = async on => { await api('/api/break', { method: 'POST', body: { on } }); toast(on ? 'Your run is held' : 'Welcome back'); render(root); };
   fill(root, el('h1', {}, 'Settings'),
-    pagesADay(cfg, () => render(root)), reminders(cfg, () => render(root)), secondListener(), colours(() => render(root)),
+    pagesADay(cfg, () => render(root)), reminders(cfg, () => render(root)), el('fieldset', {}, [el('legend', {}, 'Recording sound'), el('p', { class: 'muted' }, 'If your voice cuts out or sounds muffled, compare your phone’s two microphone settings and keep the clearer one.'), el('a', { class: 'btn', href: '#/sound' }, 'Do a sound check')]), secondListener(), colours(() => render(root)),
     el('fieldset', {}, [el('legend', {}, 'Break'),
       el('p', { class: 'muted' }, s.on_break ? `On a break since ${fmtDate(s.break_since, { day: 'numeric', month: 'long' })}. Your run is held and reminders are off until you end it.`
         : 'For illness or travel. Your run of days is held and reminders stop until you end the break. Ayahs still fall due, so expect more to revise when you come back.'),

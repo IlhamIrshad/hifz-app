@@ -49,3 +49,14 @@ export function placesToCheck(events, { from, to, idOf, pauses = [] }) {
   const reached = heard.length ? Math.max(...heard.map(h => h.id)) : null;
   return { places: [...best.values()].sort((a, b) => a.at - b.at || a.id - b.id), followed: new Set(heard.map(h => h.id)).size, of: to - from + 1, reached };
 }
+
+const SECONDS_A_PAGE = 90;  // only to open the likeliest page first; swiping does the rest
+
+// The page someone has probably reached: by the clock while recording, and never before the last ayah they looked at.
+export function likelyPage(pages, seconds, last = null) {
+  const wide = p => p.ayahs.filter(a => a.in_passage).reduce((n, a) => n + a.rects.reduce((w, r) => w + r[2], 0), 0) / p.width, full = Math.max(...pages.map(wide)) || 1;
+  const from = last === null ? 0 : Math.max(0, pages.findIndex(p => p.ayahs.some(a => a.id === last)));
+  let left = (seconds || 0) / SECONDS_A_PAGE, at = 0;
+  while (at < pages.length - 1 && left > wide(pages[at]) / full) left -= wide(pages[at++]) / full;
+  return Math.max(from, at);
+}

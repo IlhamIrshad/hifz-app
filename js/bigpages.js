@@ -12,7 +12,7 @@ function crop(p) {
 }
 
 // pages: as in pageView; view(page) draws one; foot() gives what goes under it. Returns {close, refresh, page}.
-export function openBig({ pages, start = 0, view, foot = () => null, onClose = () => {} }) {
+export function openBig({ pages, start = 0, view, foot = () => null, onClose = () => {}, what = 'Mushaf page, full screen' }) {
   let now = start, zoom = 1;
   const title = el('b', { 'aria-live': 'polite' }), place = el('span'), under = el('div', { class: 'big-foot' });
   const slides = pages.map(p => {
@@ -25,7 +25,7 @@ export function openBig({ pages, start = 0, view, foot = () => null, onClose = (
   const step = k => slides[Math.min(pages.length - 1, Math.max(0, now + k))].scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', inline: 'center', block: 'nearest' });
   const arrows = pages.length > 1 ? [el('button', { class: 'small', 'aria-label': 'Next page', onclick: () => step(1) }, '‹'), place, el('button', { class: 'small', 'aria-label': 'Page before', onclick: () => step(-1) }, '›')] : [];
   const closer = el('button', { class: 'small', onclick: () => setZoom(STEPS.find(z => z > zoom + 0.05) || 1) }, 'Zoom');
-  const box = el('div', { class: 'fullpage', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Mushaf page, full screen' }, [
+  const box = el('div', { class: 'fullpage', role: 'dialog', 'aria-modal': 'true', 'aria-label': what }, [
     el('div', { class: 'big-top' }, [el('button', { class: 'small', 'aria-label': 'Close full screen', onclick: () => close() }, '✕'), title, el('span', { class: 'big-tools' }, [...arrows, closer])]), track, under]);
 
   // Zooming widens the sheet inside its slide, which then scrolls; (fx, fy) is the point that stays put, from 0 to 1.

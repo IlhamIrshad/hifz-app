@@ -1,6 +1,7 @@
 // Review: cue -> recite -> reveal the mushaf pages and mark errors (self, then optional partner) -> submit.
-import { afterSubmit, api, fill, el, labelOf, META, openBig, pickJump, placesBox, toast } from '../util.js';
+import { afterSubmit, api, fill, el, labelOf, META, openBig, peek, pickJump, placesBox, soundCheck, toast } from '../util.js';
 import { hush, player, recordBox } from '../listen.js';
+import { filterChosen } from '../recorder.js';
 import { cueView, pageView } from '../mushaf.js';
 import { erase } from '../recorder.js';
 
@@ -30,7 +31,7 @@ export async function render(root, pid) {
   const span = `${d.start.surah}:${d.start.ayah}-${d.end.surah}:${d.end.ayah}`;
   const st = {
     stage: d.status === 'submitted' ? 'result' : d.status === 'dropped' ? 'dropped'
-      : (Object.keys(d.draft.self || {}).length || Object.keys(d.draft.partner || {}).length || d.draft.partner_done) ? 'grade' : 'recite',
+      : (Object.values(d.draft.self || {}).some(m => !m.peek) || Object.keys(d.draft.partner || {}).length || d.draft.partner_done) ? 'grade' : 'recite',  // ayahs marked on the way, by peeking, don't end the reciting
     attempt: 'self',
     marks: { self: { ...(d.draft.self || {}) }, partner: { ...(d.draft.partner || {}) } },
     partnerDone: !!d.draft.partner_done,
@@ -88,8 +89,14 @@ export async function render(root, pid) {
     const check = el('button', { class: 'primary', onclick: async () => { check.disabled = true; await rec.finish(); st.stage = 'grade'; draw(); } });
     const rec = await recordBox(pid, span, state => {
       check.textContent = { none: 'I have recited: check against the mushaf', recording: 'Stop and check against the mushaf', saved: 'Check against the mushaf' }[state];
-    });
+    }, soundCheck && el('p', { class: 'muted' }, [filterChosen() ? 'Sound not clear? ' : 'Does your voice cut out or sound muffled when you play it back? ', el('a', { href: soundCheck }, 'Do a sound check')]));
     if (!here()) return;
+    // stuck without anyone to prompt: look at one ayah, and mark it, without stopping the recording
+    const looked = el('div', { class: 'looked', 'aria-live': 'polite' }), shown = new Set(), byPeek = () => Object.entries(st.marks.self).filter(([, m]) => m.peek).map(([id]) => +id);
+    const nameOf = id => { const a = d.pages.flatMap(p => p.ayahs).find(x => x.id === id); return `${a.surah}:${a.ayah}`; };
+    const tell = () => fill(looked, byPeek().map(id => el('p', {}, [`${nameOf(id)} is marked Again. `, el('button', { class: 'small', onclick: () => { delete st.marks.self[id]; saveMarks.self(); tell(); } }, 'Undo')])));
+    const look = peek && el('button', { onclick: () => peek({ pages: d.pages, gradable, shown, last: Math.max(...shown, ...byPeek(), 0) || null, seconds: rec.seconds?.(), recording: () => rec.seconds?.() != null, mark: id => { st.marks.self[id] = { grade: 'again', error: 'stuck', jump: null, peek: true }; saveMarks.self(); tell(); } }) }, 'I’m stuck: peek');
+    tell();
     fill(root, 
       el('h1', {}, isAdd ? 'Recite the new material' : 'Recite'),
       el('p', { class: 'lede' }, isAdd
@@ -105,8 +112,8 @@ export async function render(root, pid) {
         el('b', {}, d.stop.text), d.stop.where ? ` (${d.stop.where})` : '',
         el('br'), el('span', { class: 'muted' }, `about ${d.stop.length} · ${d.n_ayahs} ayahs, starting at ${d.start.surah}:${d.start.ayah} on page ${d.start.page}`),
       ]),
-      rec.box,
-      el('div', { class: 'actions' }, [check, el('a', { class: 'btn', href: '#/today' }, 'Back to Today')]),
+      rec.box, looked,
+      el('div', { class: 'actions' }, [check, look, el('a', { class: 'btn', href: '#/today' }, 'Back to Today')]),
     );
   }
 
@@ -187,6 +194,7 @@ export async function render(root, pid) {
 
   let panelEl;
   function grade() {
+    if (Object.values(st.marks.self).some(m => m.peek)) { for (const m of Object.values(st.marks.self)) delete m.peek; saveMarks.self(); }
     panelEl = el('aside', { class: 'panel sticky' });
     fill(root, 
       el('h1', {}, title),
@@ -203,7 +211,7 @@ export async function render(root, pid) {
       st.player = p; root.append(p.bar); panel();
       // where there is a second listener: the places it suggests hearing again. Marking there is the same as tapping the page.
       const mark = (id, grade) => { if (grade === 'good') delete st.marks.self[id]; else st.marks.self[id] = { grade, error: null, jump: null }; saveMarks.self(); refreshOverlay(); panel(); };
-      const places = await placesBox?.({ pid, span, from: d.start, to: d.end }, { gradable, gradeOf: id => st.marks.self[id]?.grade || 'good', mark, play: t => p.playAt(t) });
+      const places = await placesBox?.({ pid, span, from: d.start, to: d.end }, { gradable, gradeOf: id => st.marks.self[id]?.grade || 'good', mark, play: t => p.playAt(t), filtered: p.filtered });
       if (places && here() && st.stage === 'grade') { st.places = places; root.querySelector('.review-grid').before(places.box); }
     });
   }

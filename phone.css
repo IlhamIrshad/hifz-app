@@ -162,3 +162,12 @@ a.pg:focus-visible, a.pg:hover { outline: 2px solid var(--ink); outline-offset: 
 .choices { display: flex; flex-wrap: wrap; gap: 8px; } .choices button { border-radius: 999px; } .choices button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: var(--blue-ink); font-weight: 600; }
 .run { text-align: center; } .run .crumbs { text-align: left; } .run > .star { width: 150px; display: block; margin: 8px auto 14px; } .aims { display: grid; gap: 10px; text-align: left; } .aims button { display: block; padding: 14px 16px; border-radius: 14px; text-align: left; height: auto; } .aims b { display: block; font-size: 17px; } .aims span { color: var(--soft); font-size: 14px; } .aims button[aria-pressed="true"] { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); } .aims button[aria-pressed="true"] b::after { content: ' ✓'; color: var(--blue); }
 .finish .btn.big + .quiet { margin-top: 4px; }
+
+/* peeking while reciting: covered ayahs, uncovered one at a time */
+.ay.cover rect { fill: #e3e9f1; stroke: #fff; stroke-width: 4; } .ay.cover text { font: 600 34px system-ui, sans-serif; fill: #5b6472; pointer-events: none; } .ay.cover.shown rect { fill: transparent; stroke: transparent; } .ay.cover.shown text { display: none; } .ay.cover.shown.now rect { stroke: #1d5fa8; stroke-width: 6; } .ay.cover.tap:not(.shown):hover rect { fill: #d3ddea; }
+[data-pages="dark"] .ay.cover:not(.shown) rect { fill: #2a3340; stroke: #191919; } [data-pages="dark"] .ay.cover text { fill: #9aa4b2; } [data-pages="dark"] .ay.cover.shown.now rect { stroke: #6ea8ec; } [data-pages="dark"] .ay.cover.tap:not(.shown):hover rect { fill: #35404f; }
+.still { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--soft); } .looked p { display: flex; align-items: center; gap: 10px; margin: 8px 0; }
+
+/* sound check */
+.take { background: var(--panel); border-radius: 16px; padding: 14px 16px; margin-top: 12px; } .take h2 { margin: 0 0 4px; } .take p { margin: 0; } .take .row { display: flex; align-items: center; gap: 10px; margin: 8px 0; } .take .level { flex: 1; } .take .row button { margin-left: auto; } .tag-used { font-size: 13px; font-weight: 600; margin-left: 8px; padding: 2px 10px; border-radius: 99px; background: var(--blue); color: var(--blue-ink); vertical-align: middle; }
+.record .small { justify-self: start; }

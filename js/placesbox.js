@@ -65,10 +65,12 @@ export async function placesBox({ pid, span, from, to }, ways) {
   function draw() {
     if (!result) return;
     const n = result.places.length, left = result.places.filter(p => ways.gradeOf(p.id) === 'good' && !decided.has(p.id)).length, end = result.reached && result.reached < idOf(`${to.surah}:${to.ayah}`) ? device.api.mushaf.ref(result.reached) : null;
-    const title = !result.reached ? 'I couldn’t follow this recording' : !n ? 'Nothing stood out' : left ? `${left} place${left === 1 ? '' : 's'} to check` : 'All places checked';
+    const lost = result.reached && result.followed < 0.8 * (result.reached - idOf(`${from.surah}:${from.ayah}`) + 1);  // too much of it went by unheard to say that the rest was fine
+    const title = !result.reached ? 'I couldn’t follow this recording' : lost && !n ? `I could only follow ${result.followed} of ${result.of} ayahs` : !n ? 'Nothing stood out' : left ? `${left} place${left === 1 ? '' : 's'} to check` : 'All places checked';
     fill(box, el('h2', {}, title),
-      el('p', { class: 'muted' }, !result.reached ? 'It may be too quiet, or not this passage. Play it and check it yourself.' : n ? 'These may be fine, and it can miss slips too, so still play the rest.' : 'It can miss slips, so still play it and follow the page.'),
-      end ? el('p', { class: 'notice' }, `The recording seems to stop around ${end}, before the end of the passage.`) : null,
+      lost && !n ? null : el('p', { class: 'muted' }, !result.reached ? 'It may be too quiet, or not this passage. Play it and check it yourself.' : n ? 'These may be fine, and it can miss slips too, so still play the rest.' : 'It can miss slips, so still play it and follow the page.'),
+      lost ? el('p', { class: 'notice' }, [n ? `It could only follow ${result.followed} of ${result.of} ayahs. ` : '', 'That happens with quick recitation, or when the sound cuts out, so it will have missed slips. ', el('a', { href: '#/sound' }, 'Do a sound check')]) : null,
+      end && !lost ? el('p', { class: 'notice' }, `The recording seems to stop around ${end}, before the end of the passage.`) : null,
       n ? el('ul', {}, result.places.map(place)) : null,
       el('p', { class: 'muted small-note' }, `Listened to ${lasted(result.seconds)} of recitation in ${lasted(result.took)}. This is a computer’s guess, not a teacher.`));
   }
@@ -80,7 +82,7 @@ export async function placesBox({ pid, span, from, to }, ways) {
       stopListening(pid);
       if (result?.reached) {
         const wrong = id => marks[id] && marks[id].grade !== 'good', places = result.places.map(p => p.id);
-        await api(`/api/passages/${pid}/heard`, { method: 'POST', body: { seconds: result.seconds, took: result.took, followed: result.followed, of: result.of, places: places.length, slips: places.filter(wrong).length, fine: places.filter(id => !wrong(id) && decided.has(id)).length, missed: [...ways.gradable].filter(id => wrong(id) && !places.includes(id)).length } }).catch(() => {});
+        await api(`/api/passages/${pid}/heard`, { method: 'POST', body: { seconds: result.seconds, took: result.took, followed: result.followed, of: result.of, places: places.length, slips: places.filter(wrong).length, fine: places.filter(id => !wrong(id) && decided.has(id)).length, missed: [...ways.gradable].filter(id => wrong(id) && !places.includes(id)).length, filtered: ways.filtered ? 1 : 0 } }).catch(() => {});
       }
       await forgetHeard(pid).catch(() => {});
     } };
