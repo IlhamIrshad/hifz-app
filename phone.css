@@ -149,3 +149,8 @@ a.pg:focus-visible, a.pg:hover { outline: 2px solid var(--ink); outline-offset: 
 .piece { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel); border-radius: 12px; padding: 8px 8px 8px 14px; margin-top: 8px; } .piece b { overflow-wrap: anywhere; } .piece button { flex: none; min-width: 84px; justify-content: center; } .piece.done b::after { content: ' ✓'; color: var(--good); }
 .ontime .steps { padding-left: 26px; } .ontime h2 { margin-top: 30px; } .ontime .seg { margin: 4px 0 0; }
 .help { margin: 6px 0 0; } .help dt { font-weight: 700; } .help dd { margin: 2px 0 12px; } .tips { padding-left: 20px; display: grid; gap: 8px; }
+
+/* the second listener */
+.places { background: var(--panel); border-radius: 16px; padding: 16px; margin: 4px 0 18px; display: grid; gap: 10px; justify-items: start; } .places h2 { margin: 0; } .places p { margin: 0; } .places progress { width: 100%; } .places ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; width: 100%; }
+.places li { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; } .places li.done { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 12px; }
+.place-top { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; } .place-top span { color: var(--soft); font-size: 14px; } .place-acts { display: grid; grid-template-columns: auto 1fr auto auto; gap: 6px; } .place-acts button { justify-content: center; padding: 6px 10px; white-space: nowrap; font-size: 15px; }

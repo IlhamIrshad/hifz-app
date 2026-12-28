@@ -1,6 +1,7 @@
 // Today: the run of days, how far through the day's passages you are, and one button for the next one.
 import { api, el, fill, fmtDate, fmtPages, labelOf, toast } from '../util.js';
 import { canRecord, tidy } from '../recorder.js';
+import { tidyHeard } from '../listener.js';
 import { inARow, star, weekRow } from '../star.js';
 import { reciteNew } from './choose.js';
 import { passageName } from '../../core/reminders.js';
@@ -50,6 +51,7 @@ export async function render(root) {
   const open = t.passages.filter(p => p.status === 'open'), done = t.passages.filter(p => p.status !== 'open');
   badge(open.length);
   if (canRecord()) tidy(open.map(p => p.id)).catch(() => {});
+  tidyHeard(open.map(p => p.id)).catch(() => {});
   const extra = async () => {
     try {
       const { planned } = await api('/api/plan', { method: 'POST', body: { extra: true } });

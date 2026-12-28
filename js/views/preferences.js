@@ -3,6 +3,7 @@ import { api, el, fill, fmtDate, toast } from '../util.js';
 import { CHOICES, choice, setColours } from '../pagecolours.js';
 import { lastPhoneCheck, linkState, senderKey, status, test, turnOff, turnOn } from '../remind.js';
 import { isApple } from '../device.js';
+import { MEGABYTES, canListen, countListener, getListener, listener, onListener, removeListener, turnListener } from '../listener.js';
 import * as numbers from './settings.js';
 
 const GROUPS = [['New material', [
@@ -69,6 +70,25 @@ function pagesADay(cfg, redraw) {
     el('p', { class: 'muted small-note' }, `A limit, not a target: quiet days have less. In the long run, ${now} a day leaves room for about ${Math.max(1, Math.round(now * 0.55))} new page${Math.round(now * 0.55) > 1 ? 's' : ''} a week.`)]);
 }
 
+function secondListener() {
+  const box = el('fieldset');
+  if (!canListen()) { box.append(el('legend', {}, 'Second listener'), el('p', { class: 'muted' }, 'This browser can’t run it.')); return box; }
+  let past = null, last = 0;
+  const draw = () => {
+    const l = listener, about = el('p', { class: 'muted' }, 'Listens to your recordings on this device and suggests places to check. It never grades anything, it misses some slips, and it doesn’t judge tajweed.');
+    const sum = past?.recordings ? el('p', { class: 'small-note' }, `So far: ${past.recordings} recording${past.recordings === 1 ? '' : 's'}, ${past.places} place${past.places === 1 ? '' : 's'} suggested. ${past.slips} of them ${past.slips === 1 ? 'was a slip' : 'were slips'}, and you found ${past.missed} it had missed.`) : null;
+    fill(box, el('legend', {}, 'Second listener'), about, l.problem ? el('p', { class: 'notice block' }, l.problem) : null,
+      l.busy ? [el('progress', { max: 100, value: 100 * l.got / (MEGABYTES * 1e6), 'aria-label': 'Downloading' }), el('p', { class: 'muted small-note' }, `${Math.round(l.got / 1e6)} of ${MEGABYTES} MB. Keep Hifz open.`)]
+        : !l.have ? [el('button', { onclick: () => getListener() }, l.got > 1e6 ? 'Carry on with the download' : `Set it up (${MEGABYTES} MB)`), el('p', { class: 'muted small-note' }, 'One download, best on Wi-Fi. Recordings never leave this device.')]
+          : [el('div', { class: 'seg', role: 'group', 'aria-label': 'Second listener' }, [[true, 'On'], [false, 'Off']].map(([on, t]) => el('button', { 'aria-pressed': l.on === on, onclick: () => turnListener(on) }, t))), sum,
+            el('div', { class: 'actions' }, el('button', { class: 'small', onclick: () => { if (confirm(`Remove the second listener from this device? It frees about ${MEGABYTES} MB, and you can set it up again.`)) removeListener(); } }, 'Remove from this device'))],
+      el('p', { class: 'muted small-note' }, ['A computer’s guess, not a teacher. It uses ', el('a', { href: 'https://github.com/yazinsai/tilawa', target: '_blank', rel: 'noopener' }, 'Tilawa'), ' (MIT licence), with the Quran text from ', el('a', { href: 'https://tanzil.net', target: '_blank', rel: 'noopener' }, 'Tanzil'), '.']));
+  };
+  let seen = false; const stop = onListener(() => { seen ||= box.isConnected; if (seen && !box.isConnected) { stop(); return; } if (listener.busy && Date.now() - last < 200) return; last = Date.now(); draw(); });
+  draw(); countListener(); api('/api/heard').then(h => { past = h; draw(); }, () => {});
+  return box;
+}
+
 const colours = redraw => el('fieldset', {}, [el('legend', {}, 'Mushaf pages'),
   el('div', { class: 'seg', role: 'group', 'aria-label': 'Colour of the mushaf pages' }, Object.entries(CHOICES).map(([k, t]) => el('button', { 'aria-pressed': k === choice, onclick: async () => { await setColours(k); redraw(); } }, t))),
   el('p', { class: 'muted small-note' }, 'Dark pages are easier on the eyes at night. This is for this device only.')]);
@@ -78,7 +98,7 @@ export async function render(root) {
   advanced.addEventListener('toggle', () => { render.open = advanced.open; });
   const change = async on => { await api('/api/break', { method: 'POST', body: { on } }); toast(on ? 'Your run is held' : 'Welcome back'); render(root); };
   fill(root, el('h1', {}, 'Settings'),
-    pagesADay(cfg, () => render(root)), reminders(cfg, () => render(root)), colours(() => render(root)),
+    pagesADay(cfg, () => render(root)), reminders(cfg, () => render(root)), secondListener(), colours(() => render(root)),
     el('fieldset', {}, [el('legend', {}, 'Break'),
       el('p', { class: 'muted' }, s.on_break ? `On a break since ${fmtDate(s.break_since, { day: 'numeric', month: 'long' })}. Your run is held and reminders are off until you end it.`
         : 'For illness or travel. Your run of days is held and reminders stop until you end the break. Ayahs still fall due, so expect more to revise when you come back.'),

@@ -80,14 +80,15 @@ export async function player(pid, span) {
   const total = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : saved.seconds);
   const out = { played: false, silent: saved.silent };
 
-  const play = el('button', { class: 'primary', onclick: async () => {
-    if (!audio.paused) { audio.pause(); return; }
+  async function begin() {
     if (measuring) { measuring = false; audio.currentTime = 0; }
     soundFor('playback');
     audio.playbackRate = SPEEDS[speed];
     out.played = true;
     try { await audio.play(); } catch (e) { toast(`This recording won’t play: ${e.message}`, 'error'); }
-  } }, 'Play');
+  }
+  const play = el('button', { class: 'primary', onclick: () => (audio.paused ? begin() : audio.pause()) }, 'Play');
+  out.playAt = seconds => { const going = begin(); audio.currentTime = Math.max(0, seconds); show(); return going; };
   const back = el('button', { 'aria-label': `Back ${BACK_SECONDS} seconds`, onclick: () => { audio.currentTime = Math.max(0, audio.currentTime - BACK_SECONDS); show(); } }, `−${BACK_SECONDS} s`);
   const rate = el('button', { onclick: () => { speed = (speed + 1) % SPEEDS.length; localStorage.playbackSpeed = SPEEDS[speed]; audio.playbackRate = SPEEDS[speed]; show(); } });
   const place = el('input', { type: 'range', min: 0, max: 1000, value: 0, step: 1, 'aria-label': 'Place in the recording' });

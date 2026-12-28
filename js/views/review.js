@@ -1,5 +1,5 @@
 // Review: cue -> recite -> reveal the mushaf pages and mark errors (self, then optional partner) -> submit.
-import { afterSubmit, api, fill, el, labelOf, META, openBig, pickJump, toast } from '../util.js';
+import { afterSubmit, api, fill, el, labelOf, META, openBig, pickJump, placesBox, toast } from '../util.js';
 import { hush, player, recordBox } from '../listen.js';
 import { cueView, pageView } from '../mushaf.js';
 import { erase } from '../recorder.js';
@@ -178,7 +178,7 @@ export async function render(root, pid) {
     else marks[id] = { grade: next, error: next === 'again' ? (marks[id]?.error || null) : null, jump: next === 'again' ? (marks[id]?.jump || null) : null };
     if (st.attempt === 'partner' && !st.partnerDone) { st.partnerDone = true; quietly(save('partner', { partner_done: true })); }
     else saveMarks[st.attempt]();
-    refreshOverlay();
+    refreshOverlay(); st.places?.refresh();
     g.classList.add('flash');
     setTimeout(() => g.classList.remove('flash'), 250);
     lastTap = id;
@@ -198,7 +198,14 @@ export async function render(root, pid) {
     panel();
     if (st.correcting) return;
     setTimeout(pickUpOtherDevices, 2500);
-    player(pid, span).then(p => { if (p && here() && st.stage === 'grade') { st.player = p; root.append(p.bar); panel(); } });
+    player(pid, span).then(async p => {
+      if (!p || !here() || st.stage !== 'grade') return;
+      st.player = p; root.append(p.bar); panel();
+      // where there is a second listener: the places it suggests hearing again. Marking there is the same as tapping the page.
+      const mark = (id, grade) => { if (grade === 'good') delete st.marks.self[id]; else st.marks.self[id] = { grade, error: null, jump: null }; saveMarks.self(); refreshOverlay(); panel(); };
+      const places = await placesBox?.({ pid, span, from: d.start, to: d.end }, { gradable, gradeOf: id => st.marks.self[id]?.grade || 'good', mark, play: t => p.playAt(t) });
+      if (places && here() && st.stage === 'grade') { st.places = places; root.querySelector('.review-grid').before(places.box); }
+    });
   }
 
   function tallyOf(marks) {
@@ -224,7 +231,7 @@ export async function render(root, pid) {
       el('div', { class: 'row' }, [
         el('span', {}, `${a.surah}:${a.ayah}`),
         el('span', { class: `tag ${m.grade}` }, LABEL[m.grade]),
-        el('button', { class: 'small', onclick: () => { delete marks[id]; saveMarks[st.attempt](); refreshOverlay(); panel(); } }, 'Clear'),
+        el('button', { class: 'small', onclick: () => { delete marks[id]; saveMarks[st.attempt](); refreshOverlay(); st.places?.refresh(); panel(); } }, 'Clear'),
       ]),
     ]);
     if (m.grade === 'again') {
@@ -314,6 +321,7 @@ export async function render(root, pid) {
       // save anything still waiting, then submit what the server holds: it has the partner's marks too
       for (const a of ['self', 'partner']) if (waiting[a]) await save(a);
       const r = await api(`/api/passages/${pid}/submit`, { method: 'POST', body: {} });
+      await st.places?.submitted(st.marks.self);
       await erase(pid).catch(() => {});
       if (afterSubmit) { location.hash = afterSubmit(pid); return; }
       toast(`Submitted: ${r.tally.good} Good, ${r.tally.hard} Hard, ${r.tally.again} Again`);

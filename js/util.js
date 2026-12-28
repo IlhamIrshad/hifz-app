@@ -3,6 +3,7 @@ import { answer } from './device.js';
 export * from './dom.js';
 export { openBig } from './bigpages.js';
 export { pickJump } from './ayahsheet.js';
+export { placesBox } from './placesbox.js';
 
 export const api = (path, options) => answer(path, options);
 export const afterSubmit = pid => `#/done/${pid}`;

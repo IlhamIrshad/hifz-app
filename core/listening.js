@@ -1,0 +1,51 @@
+// Turns what the second listener heard into places worth listening to again. It only ever suggests: grading stays with
+// the person. Everything here works on plain data, so it can be tested without sound.
+export const PAUSE_SECONDS = 4;    // a silence this long inside a passage counts as a hesitation
+export const SURE_ENOUGH = 0.9;    // the engine's own "uncertain" findings are kept from here up; most of them are real
+export const TOOK_BACK = 0.95;     // the same for ones it took back later: a slip put right, or a jump that found its way home
+const BEFORE = 4;                  // seconds to start playing ahead of the place
+const FRAME = 0.02, QUIET = 0.12;  // seconds per frame; quieter than this share of a normal voice is silence
+const WHY = { skipped_passage: 'missing', omitted_word: 'word-missing', wrong_word: 'different', added_word: 'extra' };
+const RANK = ['missing', 'different', 'word-missing', 'extra', 'corrected', 'pause'];
+export const WORDS = { missing: 'may be missing', 'word-missing': 'a word may be missing', different: 'a word sounded different', extra: 'an extra word or a repeat', corrected: 'you may have corrected yourself', pause: 'a long pause' };
+
+// Silences of at least `least` seconds between two stretches of voice: [{from, to}] in seconds.
+export function silences(sound, rate, least = PAUSE_SECONDS) {
+  const n = Math.round(FRAME * rate), loud = new Float32Array(Math.floor(sound.length / n));
+  for (let f = 0; f < loud.length; f++) { let e = 0; for (let i = f * n; i < (f + 1) * n; i++) e += sound[i] * sound[i]; loud[f] = Math.sqrt(e / n); }
+  const sorted = Float32Array.from(loud).sort(), voice = sorted[Math.floor(sorted.length * 0.8)] || 0, hiss = sorted[Math.floor(sorted.length * 0.05)] || 0, limit = Math.max(voice * QUIET, Math.min(hiss * 2, voice * 0.4));
+  const out = []; let last = -1;  // the last frame with a voice in it
+  for (let f = 0; f < loud.length; f++) {
+    if (loud[f] <= limit || !(loud[f + 1] > limit)) continue;  // a click lasts one frame, a voice longer
+    if (last >= 0 && (f - last) * FRAME >= least) out.push({ from: (last + 1) * FRAME, to: f * FRAME });
+    last = f + 1;
+  }
+  return out;
+}
+
+// events: what the engine reported, in order. idOf(ref) gives an ayah's number. Returns the places, in the order recited,
+// and how far the listener managed to follow.
+export function placesToCheck(events, { from, to, idOf, pauses = [] }) {
+  const inside = id => id >= from && id <= to, at = w => idOf(`${w.surah}:${w.ayah}`);
+  const heard = events.filter(e => e.type === 'position' && e.state === 'locked' && e.observed[0]).map(e => ({ t: e.timeMs / 1000, id: at(e.observed[0].word) })).filter(h => inside(h.id));
+  const findings = new Map();
+  for (const e of events) if (e.type === 'checker' && WHY[e.errorClass]) { const had = findings.get(e.id); findings.set(e.id, { ...e, began: had?.began ?? e.timeMs / 1000, sure: Math.max(had?.sure ?? 0, e.confidence) }); }
+  const best = new Map(), add = (id, why, t) => {
+    const had = best.get(id);
+    if (!had) best.set(id, { id, why, at: Math.max(0, t - BEFORE) });
+    else { had.at = Math.min(had.at, Math.max(0, t - BEFORE)); if (RANK.indexOf(why) < RANK.indexOf(had.why)) had.why = why; }
+  };
+  for (const e of findings.values()) {
+    const id = at(e.location);
+    if (!inside(id)) continue;
+    if (e.state === 'confirmed' || (e.state === 'uncertain' && e.sure >= SURE_ENOUGH)) add(id, WHY[e.errorClass], e.began);
+    // the basmala before a surah is heard as extra words and taken back every time, so first ayahs are left out here
+    else if (e.state === 'resolved' && e.sure >= TOOK_BACK && e.location.ayah > 1) add(id, 'corrected', e.began);
+  }
+  if (heard.length) for (const p of pauses) {  // getting stuck counts on the ayah that comes after the silence
+    const next = heard.find(h => h.t >= p.to);
+    if (next && heard[0].t < p.from) add(next.id, 'pause', p.from);
+  }
+  const reached = heard.length ? Math.max(...heard.map(h => h.id)) : null;
+  return { places: [...best.values()].sort((a, b) => a.at - b.at || a.id - b.id), followed: new Set(heard.map(h => h.id)).size, of: to - from + 1, reached };
+}

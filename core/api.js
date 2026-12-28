@@ -416,6 +416,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       }
       if (key === 'POST passages') {
         if (c === 'submit') return submit(b, body, day);
+        if (c === 'heard') { const n = k => Math.max(0, Math.round(+body[k] * 10) / 10 || 0); passage(b); log.append('heard', { pid: b, day, ...Object.fromEntries(['seconds', 'took', 'followed', 'of', 'places', 'slips', 'fine', 'missed'].map(k => [k, n(k)])) }); return { ok: true }; }
         if (c === 'correct') return correct(b, body);
         if (c === 'undo') return undo(b, day);
         if (c === 'drop') { if (passage(b).status !== 'open') throw new UserError('only open passages can be dropped'); log.append('drop', { pid: b }); return { ok: true }; }
@@ -425,6 +426,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       if (key === 'POST schedule') return changeSchedule(body);
       if (key === 'GET progress') return progress(day);
       if (key === 'GET config') return state().cfg;
+      if (key === 'GET heard') { const all = [...log.events()].filter(e => e.type === 'heard'), sum = k => all.reduce((t, e) => t + (e[k] || 0), 0); return { recordings: all.length, seconds: sum('seconds'), took: sum('took'), places: sum('places'), slips: sum('slips'), fine: sum('fine'), missed: sum('missed') }; }
       if (key === 'PUT config') return putConfig(body);
       if (key === 'GET reports') return calibration();
       throw new UserError(`no such request: ${method} ${path}`);
