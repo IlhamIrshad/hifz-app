@@ -5,6 +5,8 @@ import { lastPhoneCheck, linkState, senderKey, status, test, turnOff, turnOn } f
 import { isApple } from '../device.js';
 import { MEGABYTES, canListen, countListener, getListener, listener, onListener, removeListener, turnListener } from '../listener.js';
 import * as numbers from './settings.js';
+import { chooseStart, startsByItself } from '../recorder.js';
+import { liveAgain, liveOff } from '../listener.js';
 
 const GROUPS = [['New material', [
   ['new_piece_pages', 'Size of a piece (pages)', 'Up next is offered in pieces of about this size.', 'number', 0.5],
@@ -74,17 +76,26 @@ function pagesADay(cfg, redraw) {
     el('p', { class: 'muted small-note' }, `A limit, not a target: quiet days have less. In the long run, ${now} a day leaves room for about ${Math.max(1, Math.round(now * 0.55))} new page${Math.round(now * 0.55) > 1 ? 's' : ''} a week.`)]);
 }
 
+function recording(redraw) {
+  const now = startsByItself();
+  return el('fieldset', {}, [el('legend', {}, 'Recording'),
+    el('div', { class: 'seg', role: 'group', 'aria-label': 'When recording starts' }, [[false, 'When I tap Record'], [true, 'Straight away']].map(([on, t]) => el('button', { 'aria-pressed': now === on, onclick: () => { chooseStart(on); redraw(); } }, t))),
+    el('p', { class: 'muted small-note' }, now ? 'Tapping Start on Today opens the passage and begins recording.' : 'Choose “Straight away” if you record every passage: it saves a tap each time.'),
+    el('p', { class: 'muted' }, 'If your voice cuts out or sounds muffled, compare your phone’s two microphone settings and keep the clearer one.'), el('a', { class: 'btn', href: '#/sound' }, 'Do a sound check')]);
+}
+
 function secondListener() {
   const box = el('fieldset');
   if (!canListen()) { box.append(el('legend', {}, 'Second listener'), el('p', { class: 'muted' }, 'This browser can’t run it.')); return box; }
-  let past = null, last = 0;
+  let past = null, last = 0, off = false; liveOff().then(x => { off = x; if (x) draw(); });
   const draw = () => {
-    const l = listener, about = el('p', { class: 'muted' }, 'Listens to your recordings on this device and suggests places to check. It never grades anything, it misses some slips, and it doesn’t judge tajweed.');
+    const l = listener, about = el('p', { class: 'muted' }, 'Follows you on this device while you record, so a peek can show just the ayah you need, and then suggests places to check. It never grades anything, it misses some slips, and it doesn’t judge tajweed.');
     const sum = past?.recordings ? el('p', { class: 'small-note' }, `So far: ${past.recordings} recording${past.recordings === 1 ? '' : 's'}, ${past.places} place${past.places === 1 ? '' : 's'} suggested. ${past.slips} of them ${past.slips === 1 ? 'was a slip' : 'were slips'}, and you found ${past.missed} it had missed.`) : null;
     fill(box, el('legend', {}, 'Second listener'), about, l.problem ? el('p', { class: 'notice block' }, l.problem) : null,
       l.busy ? [el('progress', { max: 100, value: 100 * l.got / (MEGABYTES * 1e6), 'aria-label': 'Downloading' }), el('p', { class: 'muted small-note' }, `${Math.round(l.got / 1e6)} of ${MEGABYTES} MB. Keep Hifz open.`)]
         : !l.have ? [el('button', { onclick: () => getListener() }, l.got > 1e6 ? 'Carry on with the download' : `Set it up (${MEGABYTES} MB)`), el('p', { class: 'muted small-note' }, 'One download, best on Wi-Fi. Recordings never leave this device.')]
           : [el('div', { class: 'seg', role: 'group', 'aria-label': 'Second listener' }, [[true, 'On'], [false, 'Off']].map(([on, t]) => el('button', { 'aria-pressed': l.on === on, onclick: () => turnListener(on) }, t))), sum,
+            off && l.on ? el('p', { class: 'notice' }, ['Following along while you recite is off, because Hifz closed twice while doing it. Your recordings are still checked afterwards. ', el('button', { class: 'small', onclick: async () => { await liveAgain(); off = false; draw(); } }, 'Try it again')]) : null,
             el('div', { class: 'actions' }, el('button', { class: 'small', onclick: () => { if (confirm(`Remove the second listener from this device? It frees about ${MEGABYTES} MB, and you can set it up again.`)) removeListener(); } }, 'Remove from this device'))],
       el('p', { class: 'muted small-note' }, ['A computer’s guess, not a teacher. It uses ', el('a', { href: 'https://github.com/yazinsai/tilawa', target: '_blank', rel: 'noopener' }, 'Tilawa'), ' (MIT licence), with the Quran text from ', el('a', { href: 'https://tanzil.net', target: '_blank', rel: 'noopener' }, 'Tanzil'), '.']));
   };
@@ -102,7 +113,7 @@ export async function render(root) {
   advanced.addEventListener('toggle', () => { render.open = advanced.open; });
   const change = async on => { await api('/api/break', { method: 'POST', body: { on } }); toast(on ? 'Your run is held' : 'Welcome back'); render(root); };
   fill(root, el('h1', {}, 'Settings'),
-    pagesADay(cfg, () => render(root)), reminders(cfg, () => render(root)), el('fieldset', {}, [el('legend', {}, 'Recording sound'), el('p', { class: 'muted' }, 'If your voice cuts out or sounds muffled, compare your phone’s two microphone settings and keep the clearer one.'), el('a', { class: 'btn', href: '#/sound' }, 'Do a sound check')]), secondListener(), colours(() => render(root)),
+    pagesADay(cfg, () => render(root)), reminders(cfg, () => render(root)), recording(() => render(root)), secondListener(), colours(() => render(root)),
     el('fieldset', {}, [el('legend', {}, 'Break'),
       el('p', { class: 'muted' }, s.on_break ? `On a break since ${fmtDate(s.break_since, { day: 'numeric', month: 'long' })}. Your run is held and reminders are off until you end it.`
         : 'For illness or travel. Your run of days is held and reminders stop until you end the break. Ayahs still fall due, so expect more to revise when you come back.'),

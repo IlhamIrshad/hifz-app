@@ -6,7 +6,7 @@
 //
 //   plan      {day, run, extra, items: [[start, end, budgetPages, weight]]}   the passages planned for a day
 //   newadd    {day, start, end}                                              new material about to be recited
-//   pick      {day, start, end}                                              a stretch chosen to recite that day
+//   pick      {day, start, end, of}                                          a stretch chosen to recite that day; `of`: the rest of a passage stopped early
 //   draft     {pid, attempt, marks, partner_done}                            marks before submitting (latest wins)
 //   submit    {pid, kind, date, start, end, day, self, partner}              a graded passage
 //   correct   {target, self, partner}  /  undo {target, day}                 of a submit event
@@ -80,15 +80,16 @@ export function buildState(mushaf, events) {
         passages.set(pid, { id: pid, date: e.day, kind: e.extra ? 'extra' : 'review', status: 'open', start, end, budget, weight, order, draft: emptyDraft() });
       }
     } else if (e.type === 'newadd') {
-      passages.set(`add.${e.id}`, { id: `add.${e.id}`, date: e.day, kind: 'add', status: 'open', start: e.start, end: e.end, budget: null, weight: null, order, draft: emptyDraft() });
+      passages.set(`add.${e.id}`, { id: `add.${e.id}`, date: e.day, kind: 'add', status: 'open', start: e.start, end: e.end, of: e.of, budget: null, weight: null, order, draft: emptyDraft() });
     } else if (e.type === 'pick') {
       const pid = `pick.${e.id}`;
-      passages.set(pid, { id: pid, date: e.day, kind: 'extra', picked: true, status: 'open', start: e.start, end: e.end, budget: null, weight: null, order, draft: emptyDraft() });
+      passages.set(pid, { id: pid, date: e.day, kind: 'extra', picked: true, status: 'open', start: e.start, end: e.end, of: e.of, budget: null, weight: null, order, draft: emptyDraft() });
     } else if (e.type === 'draft') {
       const p = passages.get(e.pid);
       if (p?.status !== 'open') continue;
       if (e.attempt) p.draft[e.attempt] = e.marks || {};
       if (typeof e.partner_done === 'boolean') p.draft.partner_done = e.partner_done;
+      if ('upto' in e) { if (e.upto) p.draft.upto = e.upto; else delete p.draft.upto; }
     } else if (e.type === 'drop') {
       const p = passages.get(e.pid);
       if (p?.status === 'open') p.status = 'dropped';
@@ -97,6 +98,7 @@ export function buildState(mushaf, events) {
     else if (e.type === 'queue') queue = e.items;
     else if (e.type === 'goal') goal = e.off ? null : { juz: e.juz, by: e.by };
     else if (e.type === 'pair') pairs.push(e);
+    else if (e.type === 'heard') { const p = passages.get(e.pid); if (p && !p.recorded) p.recorded = e.seconds; }
     else if (e.type === 'test') {
       tests.push(e);
       for (const id of e.missed) if (scheduled[id - 1]) history.get(id).push({ day: toDay(e.day), order, first: false, test: true, submit: e.id, date: e.day, rating: AGAIN, self: { grade: AGAIN, error: null, jump: null }, partner: null, error: null, jump: null });
@@ -118,7 +120,7 @@ export function buildState(mushaf, events) {
       }
       if (p.status === 'submitted') { duplicates.push(e.id); continue; }  // graded on two devices: the earlier one counts
       const marks = corrected.get(e.id) || e, isAdd = e.kind === 'add', day = toDay(e.day);
-      p.status = 'submitted'; p.submit = e.id; p.finished = e.day; p.corrected = corrected.has(e.id); p.graded = [];
+      p.status = 'submitted'; p.end = Math.min(p.end, e.end); p.recorded = e.recorded || null; p.submit = e.id; p.finished = e.day; p.corrected = corrected.has(e.id); p.graded = [];
       for (let id = e.start; id <= e.end; id++) {
         const i = id - 1;
         if (isAdd ? scheduled[i] || paused[i] : !scheduled[i]) continue;

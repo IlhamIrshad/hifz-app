@@ -13,6 +13,7 @@ import { lastWeek, runView, testDue, testPlaces, testScore } from './checks.js';
 
 const round = (x, d) => { const k = 10 ** d; return Math.round((x + Number.EPSILON) * k) / k; };
 const g = x => String(+(+x).toPrecision(6));
+const PACE = 5, PACE_FROM = 10;  // seconds a line until there are recordings to go by, and how many of those count
 
 // log: {events(), append(type, fields), draft(pid, attempt, fields)}
 export function createApi(mushaf, log, { today = null } = {}) {
@@ -49,6 +50,11 @@ export function createApi(mushaf, log, { today = null } = {}) {
     return out;
   }
 
+  // Seconds to recite a line, from the last recordings; before there are any, a middling pace.
+  function pace() {
+    const all = [...state().passages.values()].filter(p => p.status === 'submitted' && p.recorded > 5).map(p => p.recorded / linesOf(p)).filter(x => x > 1 && x < 30).slice(-PACE_FROM).sort((a, b) => a - b);
+    return { seconds: all.length ? round((all[(all.length - 1) >> 1] + all[all.length >> 1]) / 2, 2) : PACE, known: all.length > 0 };
+  }
   function detail(pid) {
     const p = passage(pid), st = state(), out = summary(p), grade = gradable(p), can = new Set(grade);
     out.pages = [];
@@ -62,6 +68,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       out.pages.push(info);
     }
     out.gradable = grade;
+    out.practised = st.submissions;
     out.draft = p.status === 'submitted' ? emptyDraft() : p.draft;
     out.partner_allowed = p.kind !== 'add';
     out.notes = notesOn(st, mushaf, Array.from({ length: p.end - p.start + 1 }, (_, k) => p.start + k));
@@ -181,11 +188,11 @@ export function createApi(mushaf, log, { today = null } = {}) {
     // the next piece of new material, once there is room for it
     const offered = st.queue.length ? next(day) : null, offer = offered?.listed.length && offered.room.ok ? { ...offered.pieces[0], left: offered.left } : null;
     const s = streak(st, day), week = lastWeek(st, mushaf, day);
-    return { ...t, offer, streak: s, run: runView(st, s), test: testDue(st, mushaf, day), last_week: week && { from: week.from, days: week.days }, done: t.passages.length - open.length, left_pages: round(left, 2), left_length: left ? pagesText(left) : null };
+    return { ...t, offer, streak: s, run: runView(st, s), test: testDue(st, mushaf, day), pace: pace(), left_lines: open.reduce((n, p) => n + p.lines, 0), last_week: week && { from: week.from, days: week.days }, done: t.passages.length - open.length, left_pages: round(left, 2), left_length: left ? pagesText(left) : null };
   }
   function finish(pid, day) {
     const p = submitted(pid), t = home(day), left = t.passages.length - t.done;
-    return { ...summary(p), ...finishFacts(state(), mushaf, p, day, { left, leftLength: t.left_length }), done: t.done, left, next: t.passages.find(x => x.status === 'open')?.id ?? null, slips: tally(p).again };
+    return { ...summary(p), ...finishFacts(state(), mushaf, p, day, { left, leftLength: t.left_length }), done: t.done, left, next: t.passages.find(x => x.status === 'open')?.id ?? null, next_lines: t.passages.find(x => x.status === 'open')?.lines ?? null, pace: t.pace, rest: [...state().passages.values()].find(r => r.of === pid && r.status === 'open') ? `${mushaf.ref(p.end + 1)}` : null, slips: tally(p).again };
   }
 
   // --------------------------------------------------------------- grading
@@ -203,14 +210,16 @@ export function createApi(mushaf, log, { today = null } = {}) {
     return out;
   }
   function submit(pid, body, day) {
-    const p = passage(pid);
+    const p = passage(pid), whole = p.end, upto = +(body.upto ?? p.draft?.upto ?? whole) || whole;
     if (p.status !== 'open') throw new UserError(p.status === 'submitted' ? 'this passage is already submitted' : 'this passage was dropped');
-    const ids = gradable(p);
+    if (!(upto >= p.start && upto <= whole)) throw new UserError('that ayah isn’t in this passage');
+    const ids = gradable(p).filter(id => id <= upto), said = marks => marks && Object.fromEntries(Object.entries(marks).filter(([id]) => +id <= upto));  // nothing after where they stopped is graded
     if (!ids.length) throw new UserError('nothing to grade: every ayah here is already in the schedule');
     if (p.kind !== 'add') { const st = state(); for (const id of ids) if (!st.scheduled[id - 1]) throw new UserError(`ayah ${id} is not in the schedule`); }
     const allowed = new Set(ids), self = 'self' in body ? body.self : p.draft.self;
     const partner = p.kind === 'add' ? null : 'partner' in body ? body.partner : p.draft.partner_done ? p.draft.partner : null;
-    log.append('submit', { pid, kind: p.kind, date: p.date, start: p.start, end: p.end, day, self: cleanMarks(self, allowed), partner: partner && cleanMarks(partner, allowed) });
+    log.append('submit', { pid, kind: p.kind, date: p.date, start: p.start, end: upto, day, self: cleanMarks(said(self), allowed), partner: partner && cleanMarks(said(partner), allowed), ...(body.recorded > 0 ? { recorded: Math.round(body.recorded) } : {}) });
+    if (upto < whole) log.append(p.kind === 'add' ? 'newadd' : 'pick', { day, start: upto + 1, end: whole, of: pid });  // the rest stays open for later
     return { id: pid, tally: tally(passage(pid)) };
   }
   const submitted = pid => {
@@ -232,6 +241,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       const list = state().history.get(id);
       if (list.at(-1).submit !== p.submit) throw new UserError('some of these ayahs have been reviewed since; remove them from the schedule instead');
     }
+    for (const r of state().passages.values()) if (r.of === pid && r.status === 'open') log.append('drop', { pid: r.id });  // one passage again
     log.append('undo', { target: p.submit, day });
     return { id: pid, reopened: n };
   }
@@ -430,9 +440,11 @@ export function createApi(mushaf, log, { today = null } = {}) {
         const p = passage(b);
         if (p.status !== 'open') throw new UserError('this passage is already submitted');
         if (body.attempt && !['self', 'partner'].includes(body.attempt)) throw new UserError('attempt must be self or partner');
-        log.draft(b, body.attempt || 'partner', { ...(body.attempt ? { attempt: body.attempt, marks: body.marks || {} } : {}), ...(typeof body.partner_done === 'boolean' ? { partner_done: body.partner_done } : {}) });
+        const upto = 'upto' in body ? { upto: body.upto >= p.start && body.upto < p.end ? +body.upto : null } : {};
+        log.draft(b, body.attempt || 'partner', { ...upto, ...(body.attempt ? { attempt: body.attempt, marks: body.marks || {} } : {}), ...(typeof body.partner_done === 'boolean' ? { partner_done: body.partner_done } : {}) });
         // marks change nothing but this passage's draft, so there is no need to work everything out again
         if (body.attempt) p.draft[body.attempt] = body.marks || {};
+        if ('upto' in upto) { if (upto.upto) p.draft.upto = upto.upto; else delete p.draft.upto; }
         if (typeof body.partner_done === 'boolean') p.draft.partner_done = body.partner_done;
         version = log.version;
         return p.draft;

@@ -58,5 +58,5 @@ export function openBig({ pages, start = 0, view, foot = () => null, onClose = (
   addEventListener('keydown', keys); addEventListener('hashchange', close);
   document.body.append(box); document.documentElement.classList.add('has-big');
   label(); refresh(); slides[now].scrollIntoView({ inline: 'center', block: 'nearest' }); track.focus({ preventScroll: true });
-  return { close, refresh, page: () => now };
+  return { close, refresh, page: () => now, go: k => step(k - now) };
 }

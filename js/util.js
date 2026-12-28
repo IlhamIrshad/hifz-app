@@ -5,6 +5,8 @@ export { openBig } from './bigpages.js';
 export { pickJump } from './ayahsheet.js';
 export { placesBox } from './placesbox.js';
 export { peek } from './peek.js';
+export { follow } from './listener.js';
+export const stopsEarly = true;  // passages can be submitted up to where someone stopped
 export const soundCheck = '#/sound';
 
 export const api = (path, options) => answer(path, options);

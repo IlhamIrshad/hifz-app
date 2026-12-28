@@ -1,10 +1,12 @@
 // Review: cue -> recite -> reveal the mushaf pages and mark errors (self, then optional partner) -> submit.
-import { afterSubmit, api, fill, el, labelOf, META, openBig, peek, pickJump, placesBox, soundCheck, toast } from '../util.js';
+import { afterSubmit, api, fill, el, follow, labelOf, META, openBig, peek, pickJump, placesBox, soundCheck, stopsEarly, toast } from '../util.js';
 import { hush, player, recordBox } from '../listen.js';
-import { filterChosen } from '../recorder.js';
+import { filterChosen, startsByItself } from '../recorder.js';
 import { cueView, pageView } from '../mushaf.js';
 import { erase } from '../recorder.js';
 
+const KNOWS_THE_WAY = 5;  // passages after which the explanations are left out
+const HOLD_MS = 450;      // holding an ayah plays from there
 const ORDER = ['good', 'hard', 'again'];
 const LABEL = { good: 'Good', hard: 'Hard', again: 'Again' };
 const ERRORS = [
@@ -35,7 +37,9 @@ export async function render(root, pid) {
     attempt: 'self',
     marks: { self: { ...(d.draft.self || {}) }, partner: { ...(d.draft.partner || {}) } },
     partnerDone: !!d.draft.partner_done,
+    upto: d.draft.upto || null,  // the last ayah recited, when they stopped early
   };
+  const brief = d.practised >= KNOWS_THE_WAY;
   const token = root.dataset.review = String(Math.random());
   const title = `${labelOf(d.start)} → ${d.end.surah}:${d.end.ayah}`;
   const gradable = new Set(d.gradable);
@@ -60,6 +64,8 @@ export async function render(root, pid) {
     } catch (e) { waiting[attempt] = 0; toast(e.message, 'error'); throw e; }
   }
   const quietly = p => p?.catch(() => {});
+  const nameOf = id => { const a = d.pages.flatMap(p => p.ayahs).find(x => x.id === id); return `${a.surah}:${a.ayah}`; };
+  const counts = id => gradable.has(id) && !(st.upto && id > st.upto);  // graded this time
 
   const here = () => location.hash === at && root.dataset.review === token;
   async function pickUpOtherDevices() {
@@ -86,20 +92,23 @@ export async function render(root, pid) {
   // ------------------------------------------------------------ stages
   async function recite() {
     const isAdd = d.kind === 'add';
-    const check = el('button', { class: 'primary', onclick: async () => { check.disabled = true; await rec.finish(); st.stage = 'grade'; draw(); } });
+    const check = el('button', { class: 'primary', onclick: async () => { check.disabled = true; await rec.finish(); live?.leave(); st.stage = 'grade'; draw(); } });
+    const live = await follow?.({ pid, span, from: d.start, to: d.end, idOf: r => { const [s, a] = r.split(':').map(Number); return d.pages.flatMap(p => p.ayahs).find(x => x.surah === s && x.ayah === a)?.id ?? null; }, nameOf }).catch(() => null);
+    if (live) addEventListener('hashchange', () => live.leave(), { once: true });
+    let state0 = null;
     const rec = await recordBox(pid, span, state => {
+      state0 ??= state;
       check.textContent = { none: 'I have recited: check against the mushaf', recording: 'Stop and check against the mushaf', saved: 'Check against the mushaf' }[state];
-    }, soundCheck && el('p', { class: 'muted' }, [filterChosen() ? 'Sound not clear? ' : 'Does your voice cut out or sound muffled when you play it back? ', el('a', { href: soundCheck }, 'Do a sound check')]));
+    }, { live, brief, more: soundCheck && !(brief && filterChosen()) && el('p', { class: 'muted' }, [filterChosen() ? 'Sound not clear? ' : 'Does your voice cut out or sound muffled when you play it back? ', el('a', { href: soundCheck }, 'Do a sound check')]) });
     if (!here()) return;
     // stuck without anyone to prompt: look at one ayah, and mark it, without stopping the recording
     const looked = el('div', { class: 'looked', 'aria-live': 'polite' }), shown = new Set(), byPeek = () => Object.entries(st.marks.self).filter(([, m]) => m.peek).map(([id]) => +id);
-    const nameOf = id => { const a = d.pages.flatMap(p => p.ayahs).find(x => x.id === id); return `${a.surah}:${a.ayah}`; };
     const tell = () => fill(looked, byPeek().map(id => el('p', {}, [`${nameOf(id)} is marked Again. `, el('button', { class: 'small', onclick: () => { delete st.marks.self[id]; saveMarks.self(); tell(); } }, 'Undo')])));
-    const look = peek && el('button', { onclick: () => peek({ pages: d.pages, gradable, shown, last: Math.max(...shown, ...byPeek(), 0) || null, seconds: rec.seconds?.(), recording: () => rec.seconds?.() != null, mark: id => { st.marks.self[id] = { grade: 'again', error: 'stuck', jump: null, peek: true }; saveMarks.self(); tell(); } }) }, 'I’m stuck: peek');
+    const look = peek && el('button', { onclick: () => peek({ pages: d.pages, gradable, shown, last: Math.max(...shown, ...byPeek(), 0) || null, seconds: rec.seconds?.(), where: rec.seconds?.() != null ? live?.where() : null, recording: () => rec.seconds?.() != null, mark: id => { st.marks.self[id] = { grade: 'again', error: 'stuck', jump: null, peek: true }; saveMarks.self(); tell(); } }) }, 'I’m stuck: peek');
     tell();
     fill(root, 
       el('h1', {}, isAdd ? 'Recite the new material' : 'Recite'),
-      el('p', { class: 'lede' }, isAdd
+      brief ? null : el('p', { class: 'lede' }, isAdd
         ? 'Recite the selection once from memory, then check it against the mushaf. That grade is each ayah’s first review.'
         : 'Recite from memory alone first. That self-attempt is what measures retention, before any revision.'),
       el('div', { class: 'cue-box' }, [
@@ -115,6 +124,7 @@ export async function render(root, pid) {
       rec.box, looked,
       el('div', { class: 'actions' }, [check, look, el('a', { class: 'btn', href: '#/today' }, 'Back to Today')]),
     );
+    if (startsByItself() && state0 === 'none' && !byPeek().length) rec.begin();
   }
 
   function classesFor(a, view) {
@@ -126,6 +136,8 @@ export async function render(root, pid) {
       return cls;
     }
     if (!gradable.has(a.id)) return [...cls, 'locked'];
+    if (!counts(a.id)) return [...cls, 'later'];
+    if (a.id === st.playing) cls.push('playing');
     const m = st.marks[st.attempt][a.id];
     if (m && m.grade !== 'good') cls.push(m.grade);
     return cls;
@@ -141,7 +153,37 @@ export async function render(root, pid) {
       onTap: view === 'grade' ? tap : null,
     });
     pv.querySelectorAll('.ay').forEach(g => { const id = +g.dataset.id; if (!groups.has(id)) groups.set(id, []); groups.get(id).push(g); });
+    if (view === 'grade') holdToPlay(pv);
     return pv;
+  }
+  // Holding an ayah plays the recording from there; a tap still marks it.
+  function holdToPlay(pv) {
+    let timer = 0, from = null, held = false; const off = () => { clearTimeout(timer); timer = 0; };
+    pv.addEventListener('pointerdown', e => { const g = e.target.closest?.('.ay.passage'); held = false; off(); if (!g || !st.player || !st.timeline?.length || st.choosing) return; from = [e.clientX, e.clientY]; timer = setTimeout(() => { held = true; playFrom(+g.dataset.id); }, HOLD_MS); });
+    pv.addEventListener('pointermove', e => { if (timer && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 10) off(); });
+    for (const k of ['pointerup', 'pointercancel', 'pointerleave']) pv.addEventListener(k, off);
+    pv.addEventListener('click', e => { if (held) { held = false; e.stopPropagation(); e.preventDefault(); } }, true);
+    pv.addEventListener('contextmenu', e => { if (st.timeline?.length) e.preventDefault(); });
+  }
+  function playFrom(id) {
+    const hit = st.timeline.find(([, i]) => i === id);
+    if (!hit) { toast(`I couldn’t hear where ${nameOf(id)} is in the recording`); return; }
+    st.player.playAt(hit[0]);
+  }
+  // The ayah being played lights up. The page only moves by itself while it is playing and nobody is scrolling.
+  let touched = 0; const byHand = () => { touched = Date.now(); };
+  for (const k of ['touchmove', 'wheel']) addEventListener(k, byHand, { passive: true });
+  addEventListener('hashchange', () => { for (const k of ['touchmove', 'wheel']) removeEventListener(k, byHand); }, { once: true });
+  function followSound(t, paused) {
+    if (!st.timeline?.length || st.stage !== 'grade') return;
+    let id = null; for (const [at, i] of st.timeline) { if (at > t + 0.05) break; id = i; }
+    if (id === st.playing) return;
+    st.playing = id; refreshOverlay();
+    const g = groups.get(id)?.at(-1);
+    if (!g || paused || Date.now() - touched < 4000) return;
+    if (big) { const k = d.pages.findIndex(p => p.ayahs.some(a => a.id === id)); if (k !== big.page()) big.go(k); return; }
+    const r = g.getBoundingClientRect(), under = dockEl?.getBoundingClientRect().top ?? innerHeight;
+    if (r.top < 70 || r.bottom > under - 20) scrollTo({ top: scrollY + r.top - innerHeight * 0.3, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   }
   function pagesView(view) {
     groups.clear();
@@ -172,12 +214,14 @@ export async function render(root, pid) {
   function refreshOverlay() {
     for (const [id, list] of groups) for (const g of list) {
       const a = { id, in_passage: inPassage.has(id) };
-      const tap = a.in_passage && gradable.has(id);
+      const tap = a.in_passage && gradable.has(id) && counts(id);
       g.setAttribute('class', ['ay', tap ? 'tap' : '', ...classesFor(a, 'grade')].join(' '));
     }
   }
 
   function tap(id, g) {
+    if (st.choosing) { stopAt(id); return; }
+    if (!counts(id)) { toast(`You stopped at ${nameOf(st.upto)}, so ${nameOf(id)} stays for later`); return; }
     const marks = st.marks[st.attempt];
     const cur = marks[id]?.grade || 'good';
     const next = ORDER[(ORDER.indexOf(cur) + 1) % 3];
@@ -192,39 +236,58 @@ export async function render(root, pid) {
     if (big) big.refresh(); else panel();
   }
 
-  let panelEl;
+  // Stopped before the end: only what was recited is graded, and the rest stays open as a passage of its own.
+  const earlyBtn = el('button', { onclick: () => { st.choosing = true; early(); } }, 'I stopped early'), earlyBox = el('div', { 'aria-live': 'polite' });
+  function stopAt(id) {
+    st.choosing = false; st.upto = id && id < d.end.id ? id : null;
+    quietly(save('self', { upto: st.upto })); refreshOverlay(); early(); panel(); st.places?.refresh();
+  }
+  function early() {
+    const next = st.upto && nameOf(st.upto + 1), end = `${d.end.surah}:${d.end.ayah}`;
+    earlyBtn.hidden = !stopsEarly || !!st.correcting || !!st.upto || !!st.choosing || gradable.size < 2;
+    fill(earlyBox, st.choosing ? el('p', { class: 'notice' }, ['Tap the last ayah you recited. ', el('button', { class: 'small', onclick: () => { st.choosing = false; early(); } }, 'Cancel')])
+      : st.upto ? el('p', { class: 'notice' }, [`You stopped at ${nameOf(st.upto)}. ${next === end ? next : `${next} to ${end}`} ${next === end ? 'stays' : 'stay'} for later. `, el('button', { class: 'small', onclick: () => stopAt(null) }, 'I finished it')]) : null);
+  }
+
+  let panelEl, dockEl, submitBtn; const tallyEl = el('span', { class: 'dock-tally' });
   function grade() {
     if (Object.values(st.marks.self).some(m => m.peek)) { for (const m of Object.values(st.marks.self)) delete m.peek; saveMarks.self(); }
-    panelEl = el('aside', { class: 'panel sticky' });
+    panelEl = el('aside', { class: 'panel sticky' }); dockEl = el('section', { class: 'dock' }); st.playing = null;
+    submitBtn = el('button', { class: 'primary submit', onclick: submit }); fill(dockEl, el('div', { class: 'dock-row' }, [tallyEl, submitBtn]));
     fill(root, 
+      el('p', { class: 'crumbs' }, el('a', { href: '#/today' }, '‹ Today')),
       el('h1', {}, title),
       st.correcting ? el('p', { class: 'notice' }, 'Correcting a submitted passage. The original grades stay in your history.') : null,
-      el('p', { class: 'lede' }, 'Tap an ayah to cycle Good → Hard → Again. Anything you don’t tap stays Good, so a clean passage is one tap on Submit.'),
-      openBig ? el('div', { class: 'actions' }, el('button', { onclick: () => goBig('grade') }, 'Full screen')) : null,
+      brief ? null : el('p', { class: 'lede' }, 'Tap an ayah to cycle Good → Hard → Again. Anything you don’t tap stays Good, so a clean passage is one tap on Submit.'),
+      el('div', { class: 'actions' }, [openBig ? el('button', { onclick: () => goBig('grade') }, 'Full screen') : null, earlyBtn]),
+      earlyBox,
       el('div', { class: 'review-grid' }, [pagesView('grade'), panelEl]),
+      dockEl,
     );
-    panel();
+    panel(); early();
     if (st.correcting) return;
     setTimeout(pickUpOtherDevices, 2500);
-    player(pid, span).then(async p => {
+    player(pid, span, { title: `${labelOf(d.start)} to ${d.end.surah}:${d.end.ayah}`, onTime: followSound }).then(async p => {
       if (!p || !here() || st.stage !== 'grade') return;
-      st.player = p; root.append(p.bar); panel();
+      st.player = p; p.side.append(submitBtn); fill(dockEl, p.bar); panel();
       // where there is a second listener: the places it suggests hearing again. Marking there is the same as tapping the page.
       const mark = (id, grade) => { if (grade === 'good') delete st.marks.self[id]; else st.marks.self[id] = { grade, error: null, jump: null }; saveMarks.self(); refreshOverlay(); panel(); };
-      const places = await placesBox?.({ pid, span, from: d.start, to: d.end }, { gradable, gradeOf: id => st.marks.self[id]?.grade || 'good', mark, play: t => p.playAt(t), filtered: p.filtered });
+      const places = await placesBox?.({ pid, span, from: d.start, to: d.end }, { gradable, gradeOf: id => st.marks.self[id]?.grade || 'good', mark, play: t => p.playAt(t), filtered: p.filtered,
+        heard: r => { st.timeline = r.timeline || []; p.mark(r.places.map(x => x.at + 4)); early(); }, stopAt: st.upto ? null : stopAt });
       if (places && here() && st.stage === 'grade') { st.places = places; root.querySelector('.review-grid').before(places.box); }
     });
   }
 
   function tallyOf(marks) {
     const t = { good: 0, hard: 0, again: 0 };
-    for (const id of gradable) t[marks[id]?.grade || 'good']++;
+    for (const id of gradable) if (counts(id)) t[marks[id]?.grade || 'good']++;
     return t;
   }
 
   function finalTally() {
     const t = { good: 0, hard: 0, again: 0 };
     for (const id of gradable) {
+      if (!counts(id)) continue;
       const s = RANK[st.marks.self[id]?.grade || 'good'];
       const p = st.partnerDone ? RANK[st.marks.partner[id]?.grade || 'good'] : 3;
       t[NAME[Math.min(s, p)]]++;
@@ -266,7 +329,7 @@ export async function render(root, pid) {
   function panel() {
     const marks = st.marks[st.attempt];
     const t = tallyOf(marks);
-    const marked = [...gradable].filter(id => marks[id]);
+    const marked = [...gradable].filter(id => marks[id] && counts(id));
     const tabs = el('div', { class: 'tabs', role: 'tablist' }, [
       el('button', { class: 'tab', role: 'tab', 'aria-selected': st.attempt === 'self', onclick: () => { st.attempt = 'self'; refreshOverlay(); panel(); } }, 'Self-attempt'),
       d.partner_allowed ? el('button', { class: 'tab', role: 'tab', 'aria-selected': st.attempt === 'partner', onclick: () => { st.attempt = 'partner'; refreshOverlay(); panel(); } }, 'Partner') : null,
@@ -287,6 +350,9 @@ export async function render(root, pid) {
     const hasJumpGap = Object.values(st.marks.self).concat(st.partnerDone ? Object.values(st.marks.partner) : [])
       .some(m => m.error === 'jump' && m.jump && !validRef(m.jump));
     savedEl = el('div', { class: 'saved' });
+    st.gap = hasJumpGap;
+    const sum = [ft.again ? `${ft.again} Again` : '', ft.hard ? `${ft.hard} Hard` : ''].filter(Boolean).join(', ') || 'all Good';
+    tallyEl.textContent = sum; fill(submitBtn, el('b', {}, st.correcting ? 'Save' : 'Submit'), el('small', {}, st.upto && !st.correcting ? `to ${nameOf(st.upto)}` : sum));
     fill(panelEl, 
       tabs, intro,
       el('div', {}, [el('h3', {}, st.attempt === 'self' ? 'This attempt' : 'Partner attempt'),
@@ -309,16 +375,16 @@ export async function render(root, pid) {
         el('p', {}, [el('b', {}, 'Final: '), `${ft.good} Good, ${ft.hard} Hard, ${ft.again} Again`,
           (st.partnerDone || !d.partner_allowed) ? '' : el('span', { class: 'muted' }, ' (no partner attempt)')]),
         hasJumpGap ? el('p', { class: 'notice block' }, 'Fix the jump target (surah:ayah) or clear it before submitting.') : null,
-        el('button', { class: 'primary', disabled: hasJumpGap, onclick: submit }, st.correcting ? 'Save correction' : ft.again || ft.hard ? 'Submit grades' : 'Submit: all Good'),
         st.correcting ? el('button', { onclick: () => render(root, pid) }, 'Cancel') : null,
         savedEl,
       ]),
     );
   }
 
-  async function submit(e) {
+  async function submit() {
+    if (st.gap) { toast('Say which verse you jumped to, or clear it, first', 'error'); panelEl.scrollIntoView({ block: 'end' }); return; }
     if (st.player && !st.player.played && !st.player.silent && !confirm('You haven’t played your recording yet. Submit anyway? Submitting deletes the recording.')) return;
-    e.target.disabled = true;
+    submitBtn.disabled = true;
     try {
       if (st.correcting) {
         const c = await api(`/api/passages/${pid}/correct`, { method: 'POST', body: { self: st.marks.self, partner: st.partnerDone ? st.marks.partner : null } });
@@ -328,7 +394,7 @@ export async function render(root, pid) {
       }
       // save anything still waiting, then submit what the server holds: it has the partner's marks too
       for (const a of ['self', 'partner']) if (waiting[a]) await save(a);
-      const r = await api(`/api/passages/${pid}/submit`, { method: 'POST', body: {} });
+      const r = await api(`/api/passages/${pid}/submit`, { method: 'POST', body: stopsEarly ? { ...(st.upto ? { upto: st.upto } : {}), ...(st.player ? { recorded: st.player.seconds() } : {}) } : {} });
       await st.places?.submitted(st.marks.self);
       await erase(pid).catch(() => {});
       if (afterSubmit) { location.hash = afterSubmit(pid); return; }
@@ -336,7 +402,7 @@ export async function render(root, pid) {
       const today = await api('/api/today');
       const next = today.passages.find(p => p.status === 'open' && p.id !== pid);
       location.hash = next ? `#/review/${next.id}` : '#/today';
-    } catch (err) { toast(err.message, 'error'); e.target.disabled = false; }
+    } catch (err) { toast(err.message, 'error'); submitBtn.disabled = false; }
   }
 
   function result() {

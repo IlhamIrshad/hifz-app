@@ -1,12 +1,44 @@
-// Stuck while reciting: the passage's pages, full screen, with every ayah covered. A tap uncovers one ayah, so the answer
-// shows without giving the rest away. A recording carries on underneath.
+// Stuck while reciting. When the second listener knows where someone is, a peek offers just the ayah they need, covered
+// until they ask for it. Otherwise it opens the passage's pages with every ayah covered. A recording carries on underneath.
 import { likelyPage } from '../core/listening.js';
 import { openBig } from './bigpages.js';
-import { pageView } from './mushaf.js';
-import { el, svg } from './util.js';
+import { cueView, pageView } from './mushaf.js';
+import { api, el, fill, svg } from './util.js';
 
 // shown: ids uncovered so far, kept between looks. mark(id) marks one Again. recording() says whether one is running.
-export function peek({ pages, gradable, shown, last = null, seconds = null, recording = () => false, mark }) {
+// where: { id, word, of, ago } from the listener, or null.
+export function peek(what) { return what.where ? byPlace(what) : onPages(what); }
+
+const still = recording => (recording() ? el('p', { class: 'still' }, [el('i', { class: 'rec-dot on', 'aria-hidden': 'true' }), 'Still recording']) : null);
+
+async function byPlace(what) {
+  const { pages, gradable, shown, where, recording, mark } = what, all = new Map(pages.flatMap(p => p.ayahs).filter(a => a.in_passage).map(a => [a.id, a])), ref = id => `${all.get(id).surah}:${all.get(id).ayah}`;
+  const finished = where.of && where.word >= where.of, last = Math.max(...all.keys());
+  let target = finished ? Math.min(where.id + 1, last) : where.id, open = false;
+  const said = finished ? where.id : where.id - 1, before = () => (all.has(target - 1) && (target - 1 <= said || shown.has(target - 1)) ? target - 1 : null), pictures = new Map();
+  const picture = async id => { if (!pictures.has(id)) pictures.set(id, (await api(`/api/crops?refs=${ref(id)}`))[0]); const c = pictures.get(id); return el('div', { class: 'crop' }, cueView({ kind: 'ayah', ayah: c.ayah, page: c.page })); };
+  const body = el('div', { class: 'sheet-body peek' }), box = el('div', { class: 'fullpage sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Peek at one ayah' }, [
+    el('div', { class: 'big-top' }, [el('button', { class: 'small', 'aria-label': 'Close', onclick: () => close() }, '✕'), el('b', {}, 'Stuck?'), el('span')]), body]);
+  async function draw() {
+    const id = target, prev = before(), was = prev && await picture(prev), now = open && await picture(id);
+    if (id !== target) return;
+    const say = id === where.id ? (finished ? 'The one you just recited' : 'The one you were on') : id === where.id + 1 ? 'Next' : id < where.id ? 'Before that' : 'After that';
+    fill(body, still(recording), el('p', { class: 'muted' }, `I last heard you at ${ref(where.id)}.`),
+      prev ? [el('h2', {}, `Up to ${ref(prev)}`), was] : null,
+      el('h2', {}, [`${say}: `, ref(id)]),
+      open ? now : el('button', { class: 'covered-one', onclick: () => { open = true; shown.add(id); draw(); } }, `Show ${ref(id)}`),
+      open ? el('div', { class: 'stack' }, [gradable.has(id) ? el('button', { class: 'btn primary big', onclick: () => { mark(id); close(); } }, `Mark ${ref(id)} Again, carry on`) : null, el('button', { class: 'big', onclick: () => close() }, 'Carry on without marking')]) : null,
+      el('div', { class: 'two peek-steps' }, [el('button', { disabled: !all.has(id - 1), onclick: () => go(id - 1) }, all.has(id - 1) ? `‹ ${ref(id - 1)}` : '‹'), el('button', { disabled: !all.has(id + 1), onclick: () => go(id + 1) }, all.has(id + 1) ? `${ref(id + 1)} ›` : '›')]),
+      el('button', { class: 'plainrow', onclick: () => { close(); onPages({ ...what, last: where.id }); } }, 'Not where I am: find it on the page'));
+  }
+  const go = id => { target = id; open = false; draw(); };
+  const keys = e => { if (e.key === 'Escape') close(); }; let alive = true;
+  function close() { if (!alive) return; alive = false; removeEventListener('keydown', keys); removeEventListener('hashchange', close); box.remove(); if (!document.querySelector('.fullpage')) document.documentElement.classList.remove('has-sheet'); }
+  addEventListener('keydown', keys); addEventListener('hashchange', close);
+  await draw(); document.body.append(box); document.documentElement.classList.add('has-sheet'); body.querySelector('.covered-one')?.focus({ preventScroll: true });
+}
+
+function onPages({ pages, gradable, shown, last = null, seconds = null, recording = () => false, mark }) {
   let now = null, big = null; const groups = new Map(), all = new Map(pages.flatMap(p => p.ayahs).filter(a => a.in_passage).map(a => [a.id, a])), ref = id => `${all.get(id).surah}:${all.get(id).ayah}`;
   const look = id => { shown.add(id); now = id; for (const [k, g] of groups) g.setAttribute('class', `ay tap cover ${shown.has(k) ? 'shown' : ''} ${k === now ? 'now' : ''}`); big.refresh(); };
   const view = page => {
@@ -19,7 +51,7 @@ export function peek({ pages, gradable, shown, last = null, seconds = null, reco
   };
   const foot = close => {
     const next = now && all.has(now + 1) && pages[big?.page() ?? 0].ayahs.some(a => a.id === now + 1) ? now + 1 : null;
-    return [recording() ? el('p', { class: 'still' }, [el('i', { class: 'rec-dot on', 'aria-hidden': 'true' }), 'Still recording']) : null,
+    return [still(recording),
       now ? el('div', { class: 'big-bar' }, [next ? el('button', { onclick: () => look(next) }, `Show ${ref(next)}`) : el('span', {}, ref(now)),
         gradable.has(now) ? el('button', { class: 'primary', onclick: () => { mark(now); close(); } }, `Mark ${ref(now)} Again, carry on`) : el('button', { class: 'primary', onclick: close }, 'Carry on')])
         : el('div', { class: 'big-bar' }, el('span', {}, 'Tap the ayah you need. The others stay covered.'))].filter(Boolean);

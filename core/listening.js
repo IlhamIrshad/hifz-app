@@ -4,15 +4,20 @@ export const PAUSE_SECONDS = 4;    // a silence this long inside a passage count
 export const SURE_ENOUGH = 0.9;    // the engine's own "uncertain" findings are kept from here up; most of them are real
 export const TOOK_BACK = 0.95;     // the same for ones it took back later: a slip put right, or a jump that found its way home
 const BEFORE = 4;                  // seconds to start playing ahead of the place
+const LAG = 0.3;                   // start an ayah this many seconds before the engine first places someone in it
 const FRAME = 0.02, QUIET = 0.12;  // seconds per frame; quieter than this share of a normal voice is silence
 const WHY = { skipped_passage: 'missing', omitted_word: 'word-missing', wrong_word: 'different', added_word: 'extra' };
 const RANK = ['missing', 'different', 'word-missing', 'extra', 'corrected', 'pause'];
 export const WORDS = { missing: 'may be missing', 'word-missing': 'a word may be missing', different: 'a word sounded different', extra: 'an extra word or a repeat', corrected: 'you may have corrected yourself', pause: 'a long pause' };
 
+// How loud the sound is, frame by frame, however it arrives: in one piece or a little at a time.
+export function loudness(rate) {
+  const n = Math.round(FRAME * rate), out = []; let e = 0, k = 0;
+  return { push(sound) { for (let i = 0; i < sound.length; i++) { e += sound[i] * sound[i]; if (++k === n) { out.push(Math.sqrt(e / n)); e = 0; k = 0; } } }, frames: () => Float32Array.from(out) };
+}
 // Silences of at least `least` seconds between two stretches of voice: [{from, to}] in seconds.
-export function silences(sound, rate, least = PAUSE_SECONDS) {
-  const n = Math.round(FRAME * rate), loud = new Float32Array(Math.floor(sound.length / n));
-  for (let f = 0; f < loud.length; f++) { let e = 0; for (let i = f * n; i < (f + 1) * n; i++) e += sound[i] * sound[i]; loud[f] = Math.sqrt(e / n); }
+export function silences(sound, rate, least = PAUSE_SECONDS) { const l = loudness(rate); l.push(sound); return quietSpells(l.frames(), least); }
+export function quietSpells(loud, least = PAUSE_SECONDS) {
   const sorted = Float32Array.from(loud).sort(), voice = sorted[Math.floor(sorted.length * 0.8)] || 0, hiss = sorted[Math.floor(sorted.length * 0.05)] || 0, limit = Math.max(voice * QUIET, Math.min(hiss * 2, voice * 0.4));
   const out = []; let last = -1;  // the last frame with a voice in it
   for (let f = 0; f < loud.length; f++) {
@@ -46,8 +51,10 @@ export function placesToCheck(events, { from, to, idOf, pauses = [] }) {
     const next = heard.find(h => h.t >= p.to);
     if (next && heard[0].t < p.from) add(next.id, 'pause', p.from);
   }
-  const reached = heard.length ? Math.max(...heard.map(h => h.id)) : null;
-  return { places: [...best.values()].sort((a, b) => a.at - b.at || a.id - b.id), followed: new Set(heard.map(h => h.id)).size, of: to - from + 1, reached };
+  const reached = heard.length ? Math.max(...heard.map(h => h.id)) : null, timeline = [];
+  for (const h of heard) if (timeline.at(-1)?.[1] !== h.id) timeline.push([Math.round(Math.max(0, h.t - LAG) * 10) / 10, h.id]);  // which ayah is being recited when
+  if (timeline[0]?.[1] === from) timeline[0][0] = 0;
+  return { timeline, places: [...best.values()].sort((a, b) => a.at - b.at || a.id - b.id), followed: new Set(heard.map(h => h.id)).size, of: to - from + 1, reached };
 }
 
 const SECONDS_A_PAGE = 90;  // only to open the likeliest page first; swiping does the rest

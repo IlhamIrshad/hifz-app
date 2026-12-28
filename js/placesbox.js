@@ -49,7 +49,7 @@ export async function placesBox({ pid, span, from, to }, ways) {
     result.places = result.places.filter(p => ways.gradable.has(p.id));
     for (const id of result.fine || []) decided.add(id);
     if (result.places.length) { const refs = result.places.map(p => device.api.mushaf.ref(p.id)); crops = new Map((await api(`/api/crops?refs=${refs.join(',')}`)).map((c, i) => [result.places[i].id, c])); }
-    draw();
+    ways.heard?.(result); draw();
   }
 
   function place(p) {
@@ -70,9 +70,9 @@ export async function placesBox({ pid, span, from, to }, ways) {
     fill(box, el('h2', {}, title),
       lost && !n ? null : el('p', { class: 'muted' }, !result.reached ? 'It may be too quiet, or not this passage. Play it and check it yourself.' : n ? 'These may be fine, and it can miss slips too, so still play the rest.' : 'It can miss slips, so still play it and follow the page.'),
       lost ? el('p', { class: 'notice' }, [n ? `It could only follow ${result.followed} of ${result.of} ayahs. ` : '', 'That happens with quick recitation, or when the sound cuts out, so it will have missed slips. ', el('a', { href: '#/sound' }, 'Do a sound check')]) : null,
-      end && !lost ? el('p', { class: 'notice' }, `The recording seems to stop around ${end}, before the end of the passage.`) : null,
+      end && !lost && ways.stopAt ? el('p', { class: 'notice' }, [`The recording seems to stop around ${end}, before the end of the passage. `, ways.stopAt ? el('button', { class: 'small', onclick: () => { ways.stopAt(result.reached); ways.stopAt = null; draw(); } }, `I stopped at ${end}`) : null]) : null,
       n ? el('ul', {}, result.places.map(place)) : null,
-      el('p', { class: 'muted small-note' }, `Listened to ${lasted(result.seconds)} of recitation in ${lasted(result.took)}. This is a computer’s guess, not a teacher.`));
+      el('p', { class: 'muted small-note' }, `Listened to ${lasted(result.seconds)} of recitation${result.live ? ' as you recited' : ` in ${lasted(result.took)}`}. This is a computer’s guess, not a teacher.`));
   }
 
   if (listener.have) listen(); else offer();

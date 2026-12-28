@@ -79,29 +79,74 @@ export async function tidyHeard(openPids) { const all = await store.get(HEARD) |
 // The passage was submitted before the listener had finished.
 export function stopListening(pid) { if (job?.pid === pid) { job.stopped = true; job.stop?.(); } }
 
+// A worker with the engine in it. on: {at, progress}. ask() sends something; heard is the promise of the final answer.
+function openEngine({ from, to }, on = {}) {
+  const worker = new Worker(new URL('./listener-worker.js', import.meta.url), { type: 'module' }); let no, ready;
+  const isReady = new Promise(ok => { ready = ok; }), heard = new Promise((ok, bad) => {
+    no = bad;
+    worker.onerror = e => bad(new Error(e.message || 'The second listener could not start.'));
+    worker.onmessage = ({ data: m }) => { if (m.type === 'heard') ok(m); else if (m.type === 'failed') bad(new Error(m.message)); else if (m.type === 'ready') ready(); else on[m.type]?.(m); };
+  });
+  heard.catch(() => {});
+  worker.postMessage({ type: 'open', folder: FOLDER, store: STORE, from, to });
+  return { heard, isReady, ask: (m, move) => worker.postMessage(m, move || []), stop: why => { worker.terminate(); no(new Error(why || 'Stopped.')); } };
+}
+const answer = ({ span, from, to, idOf }, { events, pauses, seconds }, took) => ({ span, seconds: Math.round(seconds), took: Math.round(took * 10) / 10, ...placesToCheck(events, { from: idOf(`${from.surah}:${from.ayah}`), to: idOf(`${to.surah}:${to.ayah}`), idOf, pauses }) });
+const keepAnswer = async (pid, out) => { await store.set(HEARD, { ...await store.get(HEARD), [pid]: out }); return out; };
+
 // Listen to a passage's recording. onProgress gets 0 to 1. The answer is kept until the passage is submitted.
-export function listenTo({ pid, span, from, to, idOf }, onProgress = () => {}) {
+export function listenTo(what, onProgress = () => {}) {
+  const { pid, span } = what;
   if (job?.pid === pid) { job.watch.add(onProgress); return job.result; }
-  if (job) return job.result.catch(() => {}).then(() => listenTo({ pid, span, from, to, idOf }, onProgress));
+  if (job) return job.result.catch(() => {}).then(() => listenTo(what, onProgress));
   const mine = job = { pid, watch: new Set([onProgress]) };
   mine.result = (async () => {
-    let worker;
+    let engine;
     try {
       const saved = await load(pid, span);
       if (!saved) throw new Error('There is no recording of this passage.');
       const sound = await soundOf(saved.sound), seconds = sound.length / RATE, began = performance.now();
+      if (mine.stopped) throw new Error('Stopped.');
       await store.set(NOTE, { pid, seconds });
-      worker = new Worker(new URL('./listener-worker.js', import.meta.url), { type: 'module' });
-      const { events, pauses } = await new Promise((ok, no) => {
-        mine.stop = () => no(new Error('Stopped.')); if (mine.stopped) mine.stop();
-        worker.onerror = e => no(new Error(e.message || 'The second listener could not start.'));
-        worker.onmessage = ({ data: m }) => { if (m.type === 'progress') for (const f of mine.watch) f(m.done); else if (m.type === 'heard') ok(m); else if (m.type === 'failed') no(new Error(m.message)); };
-        worker.postMessage({ type: 'listen', folder: FOLDER, store: STORE, from, to, sound }, [sound.buffer]);
-      });
-      const out = { span, seconds: Math.round(seconds), took: Math.round((performance.now() - began) / 100) / 10, ...placesToCheck(events, { from: idOf(`${from.surah}:${from.ayah}`), to: idOf(`${to.surah}:${to.ayah}`), idOf, pauses }) };
-      await store.set(HEARD, { ...await store.get(HEARD), [pid]: out });
-      return out;
-    } finally { worker?.terminate(); await store.forget(NOTE); if (job === mine) job = null; }
+      engine = openEngine(what, { progress: m => { for (const f of mine.watch) f(m.done / seconds); } }); mine.stop = () => engine.stop();
+      engine.ask({ type: 'sound', sound, rate: RATE }, [sound.buffer]); engine.ask({ type: 'end' });
+      return await keepAnswer(pid, answer(what, await engine.heard, (performance.now() - began) / 1000));
+    } finally { engine?.stop(); await store.forget(NOTE); if (job === mine) job = null; }
   })();
   return mine.result;
+}
+
+// ------------------------------------------------------------------ listening along while someone recites
+// It follows where they are, so that a peek can offer just the ayah they need, and its answer is ready once they stop.
+// A phone short of memory may close the app over it: after that has happened twice, it stays off until it is chosen again.
+const TROUBLE = 'live-trouble', MOST_TROUBLE = 2;
+export const liveOff = async () => (await store.get(TROUBLE) || 0) >= MOST_TROUBLE;
+export const liveAgain = () => store.forget(TROUBLE);
+export async function follow(what) {
+  if (!canListen()) return null;
+  if (!listener.counted) await countListener();
+  if (!listener.on) return null;
+  const note = await store.get(NOTE); if (note?.live) { await store.set(TROUBLE, (await store.get(TROUBLE) || 0) + 1); await store.forget(NOTE); }
+  if (await liveOff()) return null;
+  const { pid, idOf } = what; let engine = null, place = null, sent = 0, live = false, tell = () => {};
+  const warm = () => engine ??= openEngine(what, { at: m => { const id = idOf(`${m.surah}:${m.ayah}`); if (id) { place = { id, word: m.word, of: m.of, t: m.t }; tell(place); } } });
+  warm();  // it takes a few seconds to load: begin while the cue is being read
+  return {
+    onPlace(f) { tell = f; },
+    name: id => what.nameOf(id), forget: () => forgetHeard(pid),
+    leave() { if (!live) this.cancel(); },  // the screen was left without recording
+    // The sound from the first moment of the recording on, in whatever rate the microphone gives.
+    begin() { if (live) { engine?.stop(); engine = null; } warm(); live = true; place = null; sent = 0; store.set(NOTE, { pid, live: true }); forgetHeard(pid); },
+    hear(sound, rate) { if (live && engine) { sent += sound.length / rate; engine.ask({ type: 'sound', sound, rate }, [sound.buffer]); } },
+    where: () => place && { ...place, ago: sent - place.t },
+    // The recording has ended: finish what is left, and keep the answer as if the recording had been listened to.
+    end() {
+      if (!live || !engine) return;
+      const mine = { pid, watch: new Set() }, e = engine, before = job?.result, began = performance.now(); engine = null; live = false;
+      mine.stop = () => e.stop(); e.ask({ type: 'end' });
+      mine.result = (async () => { try { await before?.catch(() => {}); return await keepAnswer(pid, { ...answer(what, await e.heard, (performance.now() - began) / 1000), live: true }); } finally { e.stop(); await store.forget(NOTE); await store.forget(TROUBLE); if (job === mine) job = null; } })();
+      mine.result.catch(() => {}); job = mine;
+    },
+    cancel() { engine?.stop(); engine = null; live = false; place = null; store.forget(NOTE); },
+  };
 }

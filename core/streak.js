@@ -98,6 +98,11 @@ export function finishFacts(st, mushaf, p, today, { left, leftLength, most = 3 }
   return { facts: facts.slice(0, most), first_today: firstToday, streak: s };
 }
 
+// How long some lines take to recite, and in brackets with playing the recording back as well: "4 min (8 with playback)".
+export function minutesText(lines, secondsALine, speed = 1, { brackets = true } = {}) {
+  const once = lines * secondsALine / 60, n = x => Math.max(1, Math.round(x)), both = n(once + once / speed);
+  return `${n(once)} min${brackets && both > n(once) ? ` (${both} with playback)` : ''}`;
+}
 export function pagesText(pages) {
   if (pages < 0.3) return 'a few lines';
   const halves = Math.max(1, Math.round(pages * 2)), whole = Math.floor(halves / 2);
