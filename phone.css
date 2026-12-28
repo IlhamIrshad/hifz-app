@@ -144,3 +144,8 @@ a.pg:focus-visible, a.pg:hover { outline: 2px solid var(--ink); outline-offset: 
 .goal-words { font-size: 17px; margin: 10px 0 4px; } .goal-bar { position: relative; height: 12px; border-radius: 6px; background: var(--line); overflow: hidden; margin: 16px 0 6px; } .goal-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 6px; } .goal-bar .then { background: light-dark(#bcd3ec, #2c4a6b); } .goal-bar .now { background: #1d5fa8; }
 .ways { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; } .way { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; } .way b { display: block; } .way small { color: var(--soft); font-size: 14px; }
 .goal-link { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-height: 48px; margin-top: 16px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); text-decoration: none; font-size: 15px; } .goal-line:empty { display: none; } .goal-link .state { flex: none; }
+
+/* reminders on time: pieces to copy into Shortcuts */
+.piece { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--panel); border-radius: 12px; padding: 8px 8px 8px 14px; margin-top: 8px; } .piece b { overflow-wrap: anywhere; } .piece button { flex: none; min-width: 84px; justify-content: center; } .piece.done b::after { content: ' ✓'; color: var(--good); }
+.ontime .steps { padding-left: 26px; } .ontime h2 { margin-top: 30px; } .ontime .seg { margin: 4px 0 0; }
+.help { margin: 6px 0 0; } .help dt { font-weight: 700; } .help dd { margin: 2px 0 12px; } .tips { padding-left: 20px; display: grid; gap: 8px; }

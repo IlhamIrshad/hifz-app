@@ -1,4 +1,5 @@
 // Reminders on this device: asking permission, telling the sender how to reach it, and the number on the app's icon.
+import { LINK_LOST } from '../core/reminders.js';
 import { device, installed, isApple, syncFile, syncNow, tellGitHub } from './device.js';
 import * as store from './store.js';
 
@@ -47,6 +48,19 @@ export async function test() {
   await syncNow();
   if (device.status !== 'idle' || device.waiting) throw new Error('This needs internet. Try again when the button at the top says Synced.');
   await tellGitHub('test-reminder', { device: device.id });
+}
+// When an iPhone's Shortcuts app last started a check, in ms, or null. The job writes it down; kept here for when there is no internet.
+export async function lastPhoneCheck() {
+  try { const { at } = await (await syncFile('reminders/iphone.json')).json(); await store.set('phone-check', Date.parse(at)); }
+  catch (e) { if (e.kind === 'missing') return null; }
+  return await store.get('phone-check') || null;
+}
+export function linkState(at, now = Date.now()) {
+  if (!at) return { linked: false, ok: false, words: 'Not set up yet. This changes when your iPhone starts its first check.' };
+  const day = t => new Date(t).toDateString(), time = new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const when = day(at) === day(now) ? `today at ${time}` : day(at) === day(now - 86400e3) ? `yesterday at ${time}` : `on ${new Date(at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}`;
+  return now - at < LINK_LOST ? { linked: true, ok: true, words: `The shortcut works. Your iPhone last started a check ${when}.` }
+    : { linked: true, ok: false, words: `Your iPhone last started a check ${when}, and none since. The key in the shortcut may be out of date, or the automation may be off.` };
 }
 // Phones replace the address now and then, and people travel: tell the sender when either changes.
 export async function keepUp() {

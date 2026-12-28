@@ -4,6 +4,7 @@ import { plural, slipsIn } from './streak.js';
 
 const EARLY = 10;    // minutes: the job runs every half hour, so one due in a few minutes goes out now
 const TOO_LATE = 150; // minutes: a reminder held up for longer than this is dropped
+export const LINK_LOST = 2 * 86400e3;  // ms: an iPhone asks for a check every day, so after this long without one something is wrong
 
 const upper = s => s[0].toUpperCase() + s.slice(1);
 const minutesOf = t => +t.slice(0, 2) * 60 + +t.slice(3);
@@ -32,6 +33,16 @@ export function passageName(p) {
 }
 const startOf = p => (p.cue.kind === 'surah' ? 'from its start' : `starting after ${p.cue.ayah.surah}:${p.cue.ayah.ayah}`);
 const hour = h => (h === 0 ? 'midnight' : h === 12 ? 'noon' : h < 12 ? `${h} am` : `${h - 12} pm`);
+
+// 17:30 -> "5:30 pm"
+export const clockWords = t => { const h = +t.slice(0, 2), m = t.slice(3, 5); return `${h % 12 || 12}${m === '00' ? '' : `:${m}`} ${h < 12 ? 'am' : 'pm'}`; };
+export const reminderTimes = cfg => [cfg.reminder_time, cfg.last_call_time].filter(Boolean);
+
+// The answer to the first check an iPhone's Shortcuts app starts, so that whoever set it up can see that it works.
+export function linkedWords(cfg) {
+  const times = reminderTimes(cfg).map(clockWords);
+  return { title: 'Your iPhone can start reminders', body: times.length ? `Now have Shortcuts run it at ${times.join(' and ')}. You won’t get one on days you have already revised.` : 'Choose a time for them in Hifz, under Settings.' };
+}
 
 // The wording changes from day to day, and only ever says what is true today.
 export function reminderWords(home, st, which) {

@@ -1,7 +1,8 @@
 // Settings: what people change first, then every number the scheduler uses.
 import { api, el, fill, fmtDate, toast } from '../util.js';
 import { CHOICES, choice, setColours } from '../pagecolours.js';
-import { senderKey, status, test, turnOff, turnOn } from '../remind.js';
+import { lastPhoneCheck, linkState, senderKey, status, test, turnOff, turnOn } from '../remind.js';
+import { isApple } from '../device.js';
 import * as numbers from './settings.js';
 
 const GROUPS = [['New material', [
@@ -33,18 +34,28 @@ function reminders(cfg, redraw) {
     box.append(el('p', { class: 'muted' }, 'At most two a day on this device, and none once you have revised. Your phone will ask you to allow notifications.'), go);
     return box;
   }
+  let linked = false;
   const time = (key, label, help) => {
     const input = el('input', { type: 'time', min: EARLIEST, max: LATEST, value: cfg[key] ?? '' });
     input.addEventListener('change', async () => {
       if (input.value && (input.value < EARLIEST || input.value > LATEST)) { toast('Choose a time between 5 am and 11:45 pm', 'error'); input.value = cfg[key] ?? ''; return; }
-      try { cfg = (await api('/api/config', { method: 'PUT', body: { [key]: input.value || null } })).config; toast(input.value ? 'Saved' : 'Turned off'); } catch (e) { problem(e); }
+      try { cfg = (await api('/api/config', { method: 'PUT', body: { [key]: input.value || null } })).config; toast(linked ? 'Saved. Change it in Shortcuts too.' : input.value ? 'Saved' : 'Turned off'); } catch (e) { problem(e); }
     });
     return el('label', { class: 'field' }, [el('span', {}, label), input, help]);
   };
   const trial = el('button', { onclick: async () => { trial.disabled = true; try { await test(); toast('Sent. It should arrive within a minute or two.'); } catch (e) { problem(e); } trial.disabled = false; } }, 'Send a test');
-  box.append(el('p', { class: 'muted' }, 'On for this device. They can arrive some minutes late, and none come once you have revised.'),
+  // GitHub's own timer is often hours late, so offer to have the iPhone start them.
+  const onTime = el('div');
+  const draw = at => {
+    const s = linkState(at); linked = s.linked;
+    if (!s.linked && !isApple) return;
+    fill(onTime, el('p', { class: `notice ${s.ok ? 'ok' : ''}` }, s.linked ? s.words : 'These often come late or not at all, because GitHub starts them. Your iPhone can start them on time instead.'),
+      el('a', { class: `btn ${s.ok ? '' : 'primary'}`, href: '#/ontime' }, s.ok ? 'See the steps' : s.linked ? 'Check the steps' : 'Set up reminders on time'));
+  };
+  lastPhoneCheck().then(draw);
+  box.append(el('p', { class: 'muted' }, 'On for this device. None come once you have revised.'),
     el('div', { class: 'form-grid' }, [time('reminder_time', 'First reminder', 'If you have not revised yet. Clear it to turn it off.'), time('last_call_time', 'Last call', 'Only if the day is still empty.')]),
-    el('div', { class: 'actions' }, [trial, el('button', { onclick: async () => { try { await turnOff(); toast('Reminders are off'); } catch (e) { problem(e); } redraw(); } }, 'Turn off')]));
+    el('div', { class: 'actions' }, [trial, el('button', { onclick: async () => { try { await turnOff(); toast('Reminders are off'); } catch (e) { problem(e); } redraw(); } }, 'Turn off')]), onTime);
   return box;
 }
 
