@@ -59,7 +59,8 @@ export function finishFacts(st, mushaf, p, today, { left, leftLength, most = 3 }
   const s = streak(st, today), firstToday = [...(st.practised.get(toDay(today)) || [])][0] === p.submit;
 
   if (firstToday && s.record) say(`Your longest run yet: ${s.days} days`, `The one before was ${s.days - 1}`);
-  if (firstToday && MILESTONES[s.days]) say(MILESTONES[s.days]);
+  if (firstToday && st.cfg.run_goal && s.days === st.cfg.run_goal) say(`You reached your ${s.days} days`, 'Tap the star on Today to choose what to aim for next');
+  else if (firstToday && MILESTONES[s.days]) say(MILESTONES[s.days]);
   if (p.kind === 'add') {
     const on = new Set(p.graded), whole = (a, b) => { let mine = false; for (let id = a; id <= b; id++) { if (!st.scheduled[id - 1]) return false; mine ||= on.has(id); } return mine; };
     const juz = juzes(mushaf).filter(([, a, b]) => whole(a, b));

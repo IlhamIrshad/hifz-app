@@ -9,6 +9,7 @@ import { notesOn, ownPairs, suggestions } from './similar.js';
 import { overview, place, scheduledRuns, troubleSpots } from './insights.js';
 import { direction, juzParts, nextPiece, room, upNext } from './upnext.js';
 import { finishFacts, pagesText, slipsIn, streak } from './streak.js';
+import { lastWeek, runView, testDue, testPlaces, testScore } from './checks.js';
 
 const round = (x, d) => { const k = 10 ** d; return Math.round((x + Number.EPSILON) * k) / k; };
 const g = x => String(+(+x).toPrecision(6));
@@ -127,6 +128,22 @@ export function createApi(mushaf, log, { today = null } = {}) {
       mixed: ownPairs(st, mushaf).slice(0, 10).map(m => ({ times: m.times, from: crop(m.from), to: crop(m.to), notes: notesOn(st, mushaf, [m.from, m.to]).filter(n => n.id === m.from ? !n.with || mushaf.resolve(n.with) === m.to : !n.with || mushaf.resolve(n.with) === m.from) })),
     };
   }
+  // What went wrong in a passage just submitted, to say right once more. Not graded.
+  function slipsOf(pid) {
+    const st = state(), p = submitted(pid);
+    return { title: mushaf.name(p.start), slips: p.graded.filter(id => reviewOf(p, id).rating === AGAIN).map(id => ({ id, ref: mushaf.ref(id), name: mushaf.name(id), cue: mushaf.cue(id), crop: crop(id), notes: notesOn(st, mushaf, [id]) })) };
+  }
+  function test(day) {
+    const st = state(), ids = testPlaces(st, mushaf, day), ahead = st.cfg.test_ayahs;
+    return { ahead, wanted: st.cfg.test_questions, last: testScore(st.tests.at(-1)) || null, questions: ids.map(id => ({ id, cue: crop(id), answer: Array.from({ length: ahead }, (_, k) => crop(id + k + 1)) })) };
+  }
+  function handInTest(body, day) {
+    const st = state(), ahead = st.cfg.test_ayahs, asked = (body.asked || []).map(Number), missed = [...new Set((body.missed || []).map(Number))];
+    if (!asked.length || asked.some(id => !st.scheduled[id - 1])) throw new UserError('nothing was asked');
+    if (missed.some(m => !st.scheduled[m - 1] || !asked.some(id => m > id && m <= id + ahead))) throw new UserError('that ayah was not part of the test');
+    log.append('test', { day, asked, ahead, missed });
+    return testScore(state().tests.at(-1));
+  }
   function backlog(day) {
     const { snap } = state(), { taken } = takenAndUsed(day), d = toDay(day);
     let lines = 0;
@@ -163,11 +180,12 @@ export function createApi(mushaf, log, { today = null } = {}) {
     const left = open.reduce((n, p) => n + p.pages_len, 0);
     // the next piece of new material, once there is room for it
     const offered = st.queue.length ? next(day) : null, offer = offered?.listed.length && offered.room.ok ? { ...offered.pieces[0], left: offered.left } : null;
-    return { ...t, offer, streak: streak(st, day), done: t.passages.length - open.length, left_pages: round(left, 2), left_length: left ? pagesText(left) : null };
+    const s = streak(st, day), week = lastWeek(st, mushaf, day);
+    return { ...t, offer, streak: s, run: runView(st, s), test: testDue(st, mushaf, day), last_week: week && { from: week.from, days: week.days }, done: t.passages.length - open.length, left_pages: round(left, 2), left_length: left ? pagesText(left) : null };
   }
   function finish(pid, day) {
     const p = submitted(pid), t = home(day), left = t.passages.length - t.done;
-    return { ...summary(p), ...finishFacts(state(), mushaf, p, day, { left, leftLength: t.left_length }), done: t.done, left, next: t.passages.find(x => x.status === 'open')?.id ?? null };
+    return { ...summary(p), ...finishFacts(state(), mushaf, p, day, { left, leftLength: t.left_length }), done: t.done, left, next: t.passages.find(x => x.status === 'open')?.id ?? null, slips: tally(p).again };
   }
 
   // --------------------------------------------------------------- grading
@@ -337,7 +355,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
     };
   }
   function calibration() {
-    const { cfg, reviews } = state(), used = reviews.filter(r => r.predicted !== null && r.elapsed >= 1), edges = [0];
+    const { cfg, reviews } = state(), used = reviews.filter(r => r.predicted !== null && r.elapsed >= 1 && !r.test), edges = [0];
     for (let k = 0; cfg.calibration_min_r + k * cfg.calibration_bin_width <= 1 + 1e-9; k++) edges.push(round(cfg.calibration_min_r + k * cfg.calibration_bin_width, 6));
     if (edges.at(-1) < 1) edges.push(1);
     const stat = list => {
@@ -389,6 +407,10 @@ export function createApi(mushaf, log, { today = null } = {}) {
       if (key === 'GET goal') return goalView(day);
       if (key === 'PUT goal') return setGoal(body, day);
       if (key === 'GET spots') return spots();
+      if (key === 'GET test') return test(day);
+      if (key === 'POST test') return handInTest(body, day);
+      if (key === 'GET week') return lastWeek(state(), mushaf, day);
+      if (key === 'GET run') return runView(state(), streak(state(), day));
       if (key === 'GET ayah-sheet') return ayahSheet(q.ref);
       if (key === 'GET crops') return String(q.refs || '').split(',').map(r => crop(oneAyah(r)));
       if (key === 'PUT note') return saveNote(body);
@@ -402,6 +424,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       if (key === 'PUT reminders') { log.append('reminders', { on: !!body.on, sub: body.on ? body.sub : null, tz: body.tz || null }); return { on: !!body.on }; }
       if (key === 'POST plan') return { planned: plan(day, !!body.extra) };
       if (key === 'GET passages' && !c) return detail(b);
+      if (key === 'GET passages' && c === 'slips') return slipsOf(b);
       if (key === 'GET passages' && c === 'draft') { const p = passage(b); return { status: p.status, draft: p.status === 'open' ? p.draft : emptyDraft() }; }
       if (key === 'PUT passages') {
         const p = passage(b);

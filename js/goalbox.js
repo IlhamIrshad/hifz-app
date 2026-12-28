@@ -3,7 +3,7 @@ import { device } from './device.js';
 import * as store from './store.js';
 
 let worker = null, busy = null, last = null;  // last: {key, result, days: {day: finish}}
-const NOT = new Set(['draft', 'plan', 'reminders', 'note', 'pair', 'pick']);  // entries that change nothing about it
+const NOT = new Set(['draft', 'plan', 'reminders', 'note', 'pair', 'pick', 'heard']);  // entries that change nothing about it
 const keyNow = () => { let n = 0, at = 0; for (const e of device.log.events()) if (!NOT.has(e.type)) { n++; at = Math.max(at, e.at); } return `1|${device.api.day()}|${n}|${at}`; };
 async function ask(key) {
   if (!worker) { worker = new Worker(new URL('./goalworker.js', import.meta.url), { type: 'module' }); worker.first = true; }

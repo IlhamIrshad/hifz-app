@@ -2,6 +2,7 @@
 import { api, el, fill, fmtDate, fmtPages, labelOf, toast } from '../util.js';
 import { canRecord, tidy } from '../recorder.js';
 import { tidyHeard } from '../listener.js';
+import { weekSeen } from './checks.js';
 import { inARow, star, weekRow } from '../star.js';
 import { reciteNew } from './choose.js';
 import { passageName } from '../../core/reminders.js';
@@ -13,12 +14,13 @@ import { forecastBlock, passageCard, planActions } from './today.js';
 const days = n => `${n} day${n === 1 ? '' : 's'}`;
 const upper = s => s[0].toUpperCase() + s.slice(1);
 
-function streakBlock(s) {
+function streakBlock(s, r) {
   const rest = s.rest_days ? `${s.rest_days} rest day${s.rest_days === 1 ? '' : 's'} saved` : s.to_next_rest ? `${days(s.to_next_rest)} to your ${s.rest_name} rest day` : '';
   const title = s.days ? inARow(s.days) : s.longest ? 'Start a new run today' : 'Start your first run today';
+  const aim = r.reached ? `You reached ${r.goal} days: choose what’s next` : r.goal ? `${r.left} to go to ${r.goal} days` : s.days >= 2 ? 'Choose a run to aim for' : '';
   const notes = [s.covered ? 'A rest day covered yesterday' : '', s.longest > s.days ? `Longest: ${days(s.longest)}` : '', rest].filter(Boolean);
   return el('section', { class: 'streak', 'aria-label': 'Days in a row' }, [
-    star(s.done ? 'on' : 'open', s.days), el('div', {}, [el('h1', {}, title), el('p', {}, notes.map(n => `${n}. `).join('').trim())]), weekRow(s.week)]);
+    el('a', { class: 'star-link', href: '#/run', 'aria-label': `${title}. Choose a run to aim for` }, star(s.done ? 'on' : 'open', s.days)), el('div', {}, [el('h1', {}, title), aim ? el('p', {}, el('a', { href: '#/run' }, aim)) : null, el('p', {}, notes.map(n => `${n}. `).join('').trim())]), weekRow(s.week)]);
 }
 
 function progress(t) {
@@ -43,6 +45,14 @@ function offerBlock(o) {
   return el('section', { class: 'next offer' }, [el('small', {}, 'New, from your list'), el('h2', {}, o.name), el('p', {}, `${o.ayahs} ayah${o.ayahs === 1 ? '' : 's'}, ${o.length}. There is room for it today.`), go]);
 }
 
+// Once a week each: the look back, until it has been read, and the test, until it has been done.
+function extras(t) {
+  const list = el('ul', { class: 'later links' }), link = (href, title, side) => el('li', {}, el('a', { href }, [el('b', {}, title), el('span', {}, `${side} ›`)]));
+  if (t.test) list.append(link('#/test', 'Weekly test', 'five minutes'));
+  if (t.last_week) weekSeen(t.last_week.from).then(seen => { if (!seen) list.prepend(link('#/week', 'Your last week', days(t.last_week.days))); }, () => {});
+  return list;
+}
+
 const row = (p, side) => el('li', {}, el('a', { href: `#/review/${p.id}` }, [el('b', {}, passageName(p)), el('span', {}, side)]));
 const tally = t => [`${t.good} Good`, t.hard ? `${t.hard} Hard` : null, t.again ? `${t.again} Again` : null].filter(Boolean).join(', ');
 
@@ -60,7 +70,7 @@ export async function render(root) {
   };
   const back = async () => { await api('/api/break', { method: 'POST', body: { on: false } }); toast('Welcome back'); reload(); };
   fill(root, el('div', { class: 'home' }, [
-    streakBlock(s),
+    streakBlock(s, t.run),
     s.on_break ? el('div', { class: 'notice held' }, [el('p', {}, `On a break since ${fmtDate(s.break_since, { day: 'numeric', month: 'long' })}. Your run is held and reminders are off.`), el('button', { onclick: back }, 'End the break')]) : null,
     goalLine(), pagesBox(), progress(t),
     open.length ? nextBlock(open[0], t.date)
@@ -69,7 +79,7 @@ export async function render(root) {
         : [el('h2', {}, done.length ? 'That’s everything for today' : 'Nothing is due today'),
           el('p', {}, done.length ? 'Come back tomorrow, or recite one more.' : 'So today can’t break your run. Recite an extra passage if you like.'), el('button', { class: 'big', onclick: extra }, 'Extra passage')]),
     open.length > 1 ? el('ul', { class: 'later' }, open.slice(1).map(p => row(p, p.stop.length))) : null,
-    t.offer ? offerBlock(t.offer) : null,
+    t.offer ? offerBlock(t.offer) : null, extras(t),
     done.length ? el('section', {}, [el('h2', {}, 'Done today'), el('ul', { class: 'later finished' }, done.map(p => row(p, tally(p.tally))))]) : null,
     el('details', { class: 'plan' }, [el('summary', {}, 'Plan and forecast'),
       el('p', { class: 'muted' }, `${fmtPages(t.planned_pages)} of your ${t.budget_pages}-page budget planned${t.backlog_pages > 0 ? `. Backlog: ${fmtPages(t.backlog_pages)}` : ''}.`),

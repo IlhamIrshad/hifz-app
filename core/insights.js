@@ -41,7 +41,7 @@ function calendar(st, mushaf, day) {
   const days = {}, at = iso => (days[iso] ||= { pages: 0, passages: 0, found: 0, repaired: 0, hard: 0 });
   for (const [id, h] of st.history) h.forEach((r, i) => {
     const x = at(toIso(r.day));
-    x.pages += mushaf.lengths[id - 1] / st.cfg.lines_per_page;
+    if (!r.test) x.pages += mushaf.lengths[id - 1] / st.cfg.lines_per_page;
     if (r.rating === AGAIN) x.found++; else if (i && h[i - 1].rating === AGAIN) x.repaired++;
     if (r.rating === HARD) x.hard++;
   });
@@ -55,7 +55,7 @@ function calendar(st, mushaf, day) {
 // Are there far fewer slips than the memory model expects? Anything left unmarked counts as Good, so that can mean
 // slips went by unnoticed. Only said when there is enough to go on.
 export function marksCheck(st) {
-  const used = st.reviews.filter(r => r.predicted !== null && r.elapsed >= 1), expected = used.reduce((t, r) => t + 1 - r.predicted, 0);
+  const used = st.reviews.filter(r => r.predicted !== null && r.elapsed >= 1 && !r.test), expected = used.reduce((t, r) => t + 1 - r.predicted, 0);
   const again = used.filter(r => r.rating === AGAIN).length, spread = Math.sqrt(used.reduce((t, r) => t + r.predicted * (1 - r.predicted), 0));
   return { n: used.length, again, hard: used.filter(r => r.rating === HARD).length, expected: Math.round(expected), few: used.length >= 50 && expected - again > 2 * spread, many: used.length >= 50 && again - expected > 2 * spread };
 }

@@ -27,13 +27,14 @@ export const spots = { async render(root) {
   ].flat()));
 } };
 
-export const practice = { async render(root) {
-  const { spots: list } = await api('/api/spots'), all = list.slice(0, AT_ONCE), queue = [...all]; let missed = 0;
-  const top = () => el('p', { class: 'crumbs' }, [el('a', { href: '#/spots' }, '‹ Trouble spots'), el('span', { class: 'muted' }, `${all.length - queue.length} of ${all.length} done`)]);
+// One ayah at a time from memory, with the one before as the cue. Not graded. One that is missed comes round again.
+function drill(root, all, { back, done }) {
+  const queue = [...all]; let missed = 0;
+  const top = () => el('p', { class: 'crumbs' }, [back, el('span', { class: 'muted' }, `${all.length - queue.length} of ${all.length} done`)]);
   const bar = () => el('div', { class: 'through-bar', 'aria-hidden': 'true' }, all.map((_, i) => el('i', { class: i < all.length - queue.length ? 'on' : '' })));
   function ask() {
     const s = queue[0];
-    if (!s) return end();
+    if (!s) { fill(root, el('div', { class: 'home' }, [top(), bar(), done(missed)])); return; }
     const answer = el('div'), show = el('button', { class: 'btn primary big', onclick: reveal }, 'Show it');
     function reveal() {
       const next = ok => { queue.shift(); if (!ok) { missed++; queue.splice(Math.min(2, queue.length), 0, s); } ask(); };
@@ -43,10 +44,20 @@ export const practice = { async render(root) {
     fill(root, el('div', { class: 'home' }, [top(), bar(), el('h1', { class: 'ask' }, s.cue.kind === 'surah' ? `Recite the first ayah of ${s.cue.name}` : 'Recite the ayah after this one'),
       s.cue.kind === 'surah' ? null : el('div', { class: 'cue-box' }, [cueView(s.cue), el('div', { class: 'muted' }, `${s.cue.ayah.name} ${s.cue.ayah.ref}`)]), show, answer]));
   }
-  function end() {
-    fill(root, el('div', { class: 'home' }, [top(), bar(), el('section', { class: 'next' }, [el('h2', {}, all.length ? `${plural(all.length, 'ayah')} practised` : 'Nothing to practise'),
-      el('p', {}, !all.length ? 'Ayahs you mark Hard or Again show up here.' : missed ? `${plural(missed, 'miss', 'misses')} on the way. They come up in your passages when they are due.` : 'All of them the first time.'),
-      el('a', { class: 'btn primary big', href: '#/today' }, 'Back to Today'), all.length ? el('button', { class: 'big', onclick: () => practice.render(root) }, 'Go through them again') : null])]));
-  }
   ask();
+}
+
+export const practice = { async render(root) {
+  const { spots: list } = await api('/api/spots'), all = list.slice(0, AT_ONCE);
+  drill(root, all, { back: el('a', { href: '#/spots' }, '‹ Trouble spots'), done: missed => el('section', { class: 'next' }, [el('h2', {}, all.length ? `${plural(all.length, 'ayah')} practised` : 'Nothing to practise'),
+    el('p', {}, !all.length ? 'Ayahs you mark Hard or Again show up here.' : missed ? `${plural(missed, 'miss', 'misses')} on the way. They come up in your passages when they are due.` : 'All of them the first time.'),
+    el('a', { class: 'btn primary big', href: '#/today' }, 'Back to Today'), all.length ? el('button', { class: 'big', onclick: () => practice.render(root) }, 'Go through them again') : null]) });
+} };
+
+// Straight after a passage: each ayah marked Again, said right once from memory.
+export const repair = { async render(root, pid) {
+  const [{ slips }, f] = await Promise.all([api(`/api/passages/${encodeURIComponent(pid)}/slips`), api(`/api/passages/${encodeURIComponent(pid)}/finish`)]), many = slips.length > 1;
+  drill(root, slips, { back: el('span', {}, 'Put it right'), done: missed => el('section', { class: 'next' }, [el('h2', {}, !slips.length ? 'Nothing went wrong here' : many ? `${slips.length} slips put right` : 'Slip put right'),
+    el('p', {}, !slips.length ? 'Ayahs you mark Again show up here.' : `${missed ? 'It took more than one try, and that helps. ' : ''}${many ? 'They still come' : 'It still comes'} back tomorrow, to make sure.`),
+    el('a', { class: 'btn primary big', href: f.next ? `#/review/${f.next}` : '#/today' }, f.next ? 'Next passage' : 'Back to Today'), f.next ? el('a', { class: 'quiet-link', href: '#/today' }, 'That’s enough for today') : null]) });
 } };

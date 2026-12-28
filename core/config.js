@@ -9,6 +9,7 @@ export const DEFAULTS = Object.freeze({
   forecast_days: 30, min_reviews_for_refit: 512, calibration_bin_width: 0.05, calibration_min_r: 0.7,
   rest_day_every: 7, rest_days_max: 2, reminder_time: '17:30', last_call_time: '21:30',
   new_piece_pages: 1, new_pieces_per_day: 1,
+  test_every_days: 7, test_questions: 5, test_ayahs: 3, run_goal: null, revise_when: null,
 });
 
 const RULES = {
@@ -18,6 +19,7 @@ const RULES = {
   min_reviews_for_refit: [1, 1e7, true], calibration_bin_width: [0.01, 0.5], calibration_min_r: [0, 0.99],
   rest_day_every: [2, 60, true], rest_days_max: [0, 30, true],
   new_piece_pages: [0.5, 10], new_pieces_per_day: [1, 20, true],
+  test_every_days: [1, 60, true], test_questions: [1, 20, true], test_ayahs: [1, 10, true],
 };
 const empty = v => v === null || v === undefined || v === '';
 
@@ -40,6 +42,17 @@ function clean(key, value) {
   if (key === 'reminder_time' || key === 'last_call_time') {
     if (empty(value)) return null;
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) throw new UserError(`${key} must be a time like 17:30, or empty`);
+    return value;
+  }
+  if (key === 'run_goal') {
+    if (empty(value) || +value === 0) return null;
+    const v = Math.trunc(+value);
+    if (!(v >= 2 && v <= 3650)) throw new UserError('run_goal must be between 2 and 3650, or empty');
+    return v;
+  }
+  if (key === 'revise_when') {
+    if (empty(value)) return null;
+    if (!['fajr', 'dhuhr', 'asr', 'maghrib', 'isha', 'bed'].includes(value)) throw new UserError('revise_when must be fajr, dhuhr, asr, maghrib, isha or bed, or empty');
     return value;
   }
   if (key === 'fsrs_parameters') {

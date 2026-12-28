@@ -1,6 +1,7 @@
 // When to send a reminder and what it says. Used by the job that sends them and, for the wording, by the app.
 import { toDay } from './days.js';
 import { plural, slipsIn } from './streak.js';
+import { WHEN } from './checks.js';
 
 const EARLY = 10;    // minutes: the job runs every half hour, so one due in a few minutes goes out now
 const TOO_LATE = 150; // minutes: a reminder held up for longer than this is dropped
@@ -66,6 +67,6 @@ export function reminderWords(home, st, which) {
     { title: `${plural(open.length, 'passage')} today`, body: `${upper(home.left_length)} in all. Start with ${passageName(p)}, ${p.stop.length}.` },
     s.to_next_rest && s.to_next_rest <= 3 && { title: s.to_next_rest === 1 ? 'Today earns you a rest day' : `${plural(s.to_next_rest, 'day')} to a rest day`, body: `${passageName(p)} is next, ${p.stop.length}.` },
     s.days && s.longest > s.days && s.longest - s.days < 3 && { title: s.longest - s.days === 1 ? 'Tomorrow could be a new record' : 'Close to your longest run', body: `Your best is ${plural(s.longest, 'day')}. ${passageName(p)} is next, ${p.stop.length}.` },
-  ].filter(Boolean);
-  return lines[turn % lines.length];
+  ].filter(Boolean), line = lines[turn % lines.length], when = WHEN[st.cfg.revise_when];
+  return when ? { ...line, title: `${upper(when)}: ${p.start.name}` } : line;  // the moment they chose themselves
 }

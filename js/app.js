@@ -4,10 +4,10 @@ import { startColours } from './pagecolours.js';
 import { keepUp, tidyNotices } from './remind.js';
 import { carryOnWithPages, countPages, device, fetchPage, onRemoteChange, onStatus, openDevice, syncNow } from './device.js';
 
-const FILES = { today: 'home', settings: 'preferences', progress: 'overview', add: 'choose', page: 'place', surah: 'place', practice: 'spots' };
-const UNDER = { review: 'today', done: 'today', page: 'progress', surah: 'progress', reports: 'progress', spots: 'progress', practice: 'progress', goal: 'progress', ontime: 'settings' };  // which button lights up
-const NAMED = new Set(['review', 'done', 'page', 'surah']);  // screens about one thing: #/page/603
-const VIEWS = Object.fromEntries(['today', 'review', 'done', 'add', 'progress', 'page', 'surah', 'spots', 'practice', 'goal', 'reports', 'settings', 'ontime', 'sync'].map(v => [v, async () => { const m = await import(`./views/${FILES[v] || v}.js`); return m[v] || m; }]));
+const FILES = { today: 'home', settings: 'preferences', progress: 'overview', add: 'choose', page: 'place', surah: 'place', practice: 'spots', repair: 'spots', test: 'checks', week: 'checks', run: 'checks' };
+const UNDER = { review: 'today', done: 'today', page: 'progress', surah: 'progress', reports: 'progress', spots: 'progress', practice: 'progress', goal: 'progress', ontime: 'settings', repair: 'today', test: 'progress', week: 'today', run: 'today' };  // which button lights up
+const NAMED = new Set(['review', 'done', 'page', 'surah', 'repair']);  // screens about one thing: #/page/603
+const VIEWS = Object.fromEntries(['today', 'review', 'done', 'add', 'progress', 'page', 'surah', 'spots', 'practice', 'repair', 'test', 'week', 'run', 'goal', 'reports', 'settings', 'ontime', 'sync'].map(v => [v, async () => { const m = await import(`./views/${FILES[v] || v}.js`); return m[v] || m; }]));
 const root = document.getElementById('view');
 let shown = null, shownDay = null, turn = 0, at = null;
 const places = new Map();  // how far down each screen was when it was left
@@ -50,7 +50,7 @@ function showStatus(d) {
 let update = null;
 const updateBar = document.getElementById('update');
 updateBar.querySelector('button').addEventListener('click', e => { e.target.disabled = true; switchTo(navigator.serviceWorker, update, () => location.reload()); });
-function showUpdate() { updateBar.hidden = !update || shown === 'review' || shown === 'done'; }
+function showUpdate() { updateBar.hidden = !update || ['review', 'done', 'repair', 'test'].includes(shown); }
 
 // Pages missing from this device are fetched one by one as they are needed.
 document.addEventListener('error', async e => {

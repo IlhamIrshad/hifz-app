@@ -19,6 +19,8 @@
 //   queue     {items: [[start, end]]}                                        new material lined up, in order (latest wins)
 //   break     {on, day}                                                      hold the run of days while ill or travelling
 //   reminders {on, sub, tz}                                                  whether, and how, to remind this device
+//   test      {day, asked: [ids], ahead, missed: [ids]}                       a short test; missed ayahs count as Again that day
+//   heard     {pid, places, slips, ...}                                      how the second listener's suggestions did (counts only)
 import { DEFAULTS } from './config.js';
 import { toDay } from './days.js';
 import { AGAIN, GOOD, HARD, REVIEW, Scheduler } from './fsrs.js';
@@ -57,7 +59,7 @@ export function buildState(mushaf, events) {
   const runs = new Map(), planned = new Set(), duplicates = [];
   const practised = new Map();  // day -> the submissions made on it
   const free = new Set();       // days with nothing to revise
-  const breaks = [], reminders = new Map(), pairs = [], notes = new Map();
+  const breaks = [], reminders = new Map(), pairs = [], notes = new Map(), tests = [];
   let order = 0, submissions = 0, queue = [], goal = null;
 
   const touches = (p, a, b) => p.start <= b && a <= p.end;
@@ -95,6 +97,10 @@ export function buildState(mushaf, events) {
     else if (e.type === 'queue') queue = e.items;
     else if (e.type === 'goal') goal = e.off ? null : { juz: e.juz, by: e.by };
     else if (e.type === 'pair') pairs.push(e);
+    else if (e.type === 'test') {
+      tests.push(e);
+      for (const id of e.missed) if (scheduled[id - 1]) history.get(id).push({ day: toDay(e.day), order, first: false, test: true, submit: e.id, date: e.day, rating: AGAIN, self: { grade: AGAIN, error: null, jump: null }, partner: null, error: null, jump: null });
+    }
     else if (e.type === 'note') { if (e.text) notes.set(e.ayah, e); else notes.delete(e.ayah); }
     else if (e.type === 'submit') {
       const back = undone.get(e.id);  // taken back the same day, it never happened; later, the day was still revised
@@ -161,5 +167,5 @@ export function buildState(mushaf, events) {
     s: new Float64Array(n).fill(1), last: new Int32Array(n), due: new Int32Array(n), relearning: new Uint8Array(n) };
   cards.forEach((c, i) => { if (c) { snap.s[i] = c.s; snap.last[i] = c.last; snap.due[i] = c.due; snap.relearning[i] = c.state !== REVIEW ? 1 : 0; } });
   return { cfg, sched, cards, snap, scheduled, paused, added, passages, history, reviews, runs, planned, duplicates,
-    practised, free, breaks, reminders, submissions, queue, goal, pairs, notes };
+    practised, free, breaks, reminders, submissions, queue, goal, pairs, notes, tests };
 }

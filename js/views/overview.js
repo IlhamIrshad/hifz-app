@@ -71,6 +71,6 @@ export async function render(root) {
     marksNote(o.check),
     el('section', {}, [el('h2', {}, 'Needs work first'), el('ul', { class: 'later' }, few.map(surahRow)),
       o.surahs.length > few.length ? el('details', { class: 'plan' }, [el('summary', {}, `All ${o.surahs.length} surahs`), el('ul', { class: 'later' }, o.surahs.slice(5).map(surahRow))]) : null]),
-    el('ul', { class: 'later links' }, [el('li', {}, el('a', { href: '#/spots' }, [el('b', {}, 'Trouble spots'), el('span', {}, o.spots ? `${plural(o.spots, 'ayah')} ›` : 'none ›')])), el('li', {}, el('a', { href: '#/reports' }, [el('b', {}, 'How accurate the predictions are'), el('span', {}, '›')]))]),
+    el('ul', { class: 'later links' }, [el('li', {}, el('a', { href: '#/test' }, [el('b', {}, 'Test yourself'), el('span', {}, 'random places ›')])), el('li', {}, el('a', { href: '#/spots' }, [el('b', {}, 'Trouble spots'), el('span', {}, o.spots ? `${plural(o.spots, 'ayah')} ›` : 'none ›')])), el('li', {}, el('a', { href: '#/reports' }, [el('b', {}, 'How accurate the predictions are'), el('span', {}, '›')]))]),
   ]));
 }

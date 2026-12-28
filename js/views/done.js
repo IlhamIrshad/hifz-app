@@ -17,7 +17,8 @@ export async function render(root, pid) {
     big, el('h1', {}, first ? inARow(s.days) : f.left ? `${f.done} of ${total} passages done` : 'Done for today'),
     first ? weekRow(s.week) : el('div', { class: 'through-bar', 'aria-hidden': 'true' }, Array.from({ length: Math.min(total, 16) }, (_, i) => el('i', { class: i < Math.round(f.done / total * Math.min(total, 16)) ? 'on' : '' }))),
     el('ul', { class: 'finish-facts' }, f.facts.map(x => el('li', {}, [el('b', {}, x.title), x.note ? el('span', {}, x.note) : null]))),
-    f.next ? el('a', { class: 'btn big', href: `#/review/${f.next}` }, 'Next passage') : el('a', { class: 'btn big', href: '#/today' }, 'Finish'),
+    f.slips ? el('a', { class: 'btn big', href: `#/repair/${encodeURIComponent(pid)}` }, f.slips === 1 ? 'Put the slip right' : `Put ${f.slips} slips right`) : null,
+    f.next ? el('a', { class: f.slips ? 'quiet' : 'btn big', href: `#/review/${f.next}` }, 'Next passage') : el('a', { class: f.slips ? 'quiet' : 'btn big', href: '#/today' }, 'Finish'),
     f.next ? el('a', { class: 'quiet', href: '#/today' }, 'That’s enough for today') : el('button', { class: 'quiet', onclick: more }, 'One more passage'),
   ])));
   if (first) setTimeout(() => { big.querySelector('text').textContent = s.days; big.classList.add('tick'); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650);

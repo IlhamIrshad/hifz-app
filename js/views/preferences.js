@@ -12,6 +12,10 @@ const GROUPS = [['New material', [
 ]], ['Rest days', [
   ['rest_day_every', 'Days revised to earn a rest day', 'A rest day is used by itself when you miss a day.', 'number', 1],
   ['rest_days_max', 'Rest days you can save', '0 turns rest days off.', 'number', 1],
+]], ['Weekly test', [
+  ['test_every_days', 'Days between tests', 'Today offers one this often.', 'number', 1],
+  ['test_questions', 'Places in a test', 'Picked at random from what you know.', 'number', 1],
+  ['test_ayahs', 'Ayahs from each place', 'How far to carry on.', 'number', 1],
 ]]];
 
 const EARLIEST = '05:00', LATEST = '23:45';  // the sender is awake between these
