@@ -8,7 +8,7 @@ import { goalName, goalRanges, nextRamadan } from './goal.js';
 import { notesOn, ownPairs, suggestions } from './similar.js';
 import { overview, place, scheduledRuns, troubleSpots } from './insights.js';
 import { direction, juzParts, nextPiece, room, upNext } from './upnext.js';
-import { finishFacts, pagesText, slipsIn, streak } from './streak.js';
+import { finishFacts, juzes, pagesText, slipsIn, streak } from './streak.js';
 import { lastWeek, runView, testDue, testPlaces, testScore } from './checks.js';
 
 const round = (x, d) => { const k = 10 ** d; return Math.round((x + Number.EPSILON) * k) / k; };
@@ -315,8 +315,8 @@ export function createApi(mushaf, log, { today = null } = {}) {
     return room(state(), day, { onBreak: streak(state(), day).on_break, planned: takenAndUsed(day).used / lpp(), pages: fresh.reduce((t, id) => t + mushaf.lengths[id - 1], 0) / lpp(), week: week / lpp(), load: () => loads(day, fresh) });
   }
   function next(day) {
-    const u = upNext(state(), mushaf);
-    return { pieces: u.pieces.map(piece), listed: u.listed.map(piece), left: u.left, from: u.from, backwards: direction(state(), mushaf) < 0, room: u.pieces.length ? roomFor(u.pieces[0], day) : null };
+    const st = state(), u = upNext(st, mushaf), juz = u.pieces[0] && juzes(mushaf).find(([, a, b]) => u.pieces[0][0] >= a && u.pieces[0][0] <= b);
+    return { starts: juz && !st.scheduled.subarray(juz[1] - 1, juz[2]).some(x => x) ? juz[0] : null, pieces: u.pieces.map(piece), listed: u.listed.map(piece), left: u.left, from: u.from, backwards: direction(st, mushaf) < 0, room: u.pieces.length ? roomFor(u.pieces[0], day) : null };
   }
   function lineUp(body) {
     const st = state(), items = [];
@@ -324,7 +324,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       const ranges = x.juz ? juzParts(st, mushaf, Math.min(30, Math.max(1, Math.trunc(+x.juz)))) : [mushaf.range(x)];
       for (const [a, b] of ranges) if (nextPiece(st, mushaf, [a, b]) && !items.some(([c, d]) => c <= a && b <= d)) items.push([a, b]);
     }
-    if (JSON.stringify(items) !== JSON.stringify(st.queue)) log.append('queue', { items });
+    if (JSON.stringify(items) !== JSON.stringify(st.queue)) log.append('queue', { v: 2, items });
     return { listed: items.map(piece) };
   }
   function goalView(day) {
@@ -337,7 +337,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
     if (!juz.length || juz.some(j => !(j >= 1 && j <= 30))) throw new UserError('Choose at least one juz.');
     if (!/^\d{4}-\d\d-\d\d$/.test(body.by || '') || Number.isNaN(Date.parse(body.by)) || body.by <= day) throw new UserError('Choose a date after today.');
     log.append('goal', { juz, by: body.by });
-    if (body.line_up) { const st = state(), mine = goalRanges(st, mushaf, { juz }).filter(r => nextPiece(st, mushaf, r)), rest = st.queue.filter(([a, b]) => !mine.some(([c, d]) => c <= a && b <= d)); log.append('queue', { items: [...mine, ...rest] }); }
+    if (body.line_up) { const st = state(), mine = goalRanges(st, mushaf, { juz }).filter(r => nextPiece(st, mushaf, r)), rest = st.queue.filter(([a, b]) => !mine.some(([c, d]) => c <= a && b <= d)); log.append('queue', { v: 2, items: [...mine, ...rest] }); }
     return goalView(day);
   }
   const openAdds = () => [...state().passages.values()].filter(p => p.kind === 'add' && p.status === 'open');
@@ -472,7 +472,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       }
       if (key === 'POST passages') {
         if (c === 'submit') return submit(b, body, day);
-        if (c === 'heard') { const n = k => Math.max(0, Math.round(+body[k] * 10) / 10 || 0); passage(b); log.append('heard', { pid: b, day, ...Object.fromEntries(['seconds', 'took', 'followed', 'of', 'places', 'slips', 'fine', 'missed', 'filtered'].map(k => [k, n(k)])) }); return { ok: true }; }
+        if (c === 'heard') { const n = k => Math.max(0, Math.round(+body[k] * 10) / 10 || 0); passage(b); log.append('heard', { pid: b, day, ...Object.fromEntries(['seconds', 'took', 'followed', 'of', 'places', 'slips', 'fine', 'missed', 'filtered', 'jumps', 'jumped'].map(k => [k, n(k)])) }); return { ok: true }; }
         if (c === 'correct') return correct(b, body);
         if (c === 'undo') return undo(b, day);
         if (c === 'drop') { if (passage(b).status !== 'open') throw new UserError('only open passages can be dropped'); log.append('drop', { pid: b }); return { ok: true }; }

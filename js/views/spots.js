@@ -22,7 +22,7 @@ export const spots = { async render(root) {
       el('ul', { class: 'later' }, list.slice(0, 20).map(row)), list.length > 20 ? el('p', { class: 'muted' }, `And ${list.length - 20} more.`) : null].flat()
       : el('p', { class: 'lede' }, 'Nothing is going wrong at the moment. Ayahs you mark Hard or Again show up here.'),
     el('section', {}, [el('h2', {}, 'Mixed up'), mixed.length ? el('div', { class: 'mixed' }, mixed.map(m => el('div', { class: 'note pair' }, [el('small', {}, `${m.from.ayah.name} ${m.from.ayah.ref}`), crop(m.from), el('small', {}, `where you went instead: ${m.to.ayah.name} ${m.to.ayah.ref}`), crop(m.to), ...m.notes.map(n => el('p', { class: 'tip' }, n.text)), el('button', { class: 'small', onclick: () => look({ ref: m.from.ayah.ref }) }, m.notes.length ? 'Change the note' : 'Add a note')])))
-      : el('p', { class: 'muted' }, 'When you mark an ayah Again and choose “Jumped to a similar verse”, pick the verse you went to. The two then show here side by side.')]),
+      : el('p', { class: 'muted' }, 'When you mark an ayah Again and choose “Jumped to a similar verse”, pick the verse you went to. The two then show here side by side. The second listener fills it in when it hears you go to another verse.')]),
     el('p', { class: 'muted small-note' }, 'Similar verses are suggestions, not rulings. Some come from Quran_Mutashabihat_Data by Waqar144, based on the work of Qari Idrees Al Asim.'),
   ].flat()));
 } };

@@ -17,29 +17,51 @@ export function nextPiece(st, mushaf, [a, b], also = null) {
   return mushaf.lines(end + 1, run) < size / 2 && end < run ? [start, run] : [start, end];
 }
 
-// Forwards or backwards through the mushaf, judged by what surrounds the last thing added.
-export function direction(st, mushaf) {
-  const adds = [...st.passages.values()].filter(p => p.kind === 'add' && p.status === 'submitted'), last = adds.at(-1);
-  if (!last) return -1;
-  const s = mushaf.surah[last.start - 1], on = k => k >= 1 && k <= 114 && st.scheduled[mushaf.surahs[k - 1].first_ayah - 1];
-  if (on(s + 1) && !on(s - 1)) return -1;
-  if (on(s - 1) && !on(s + 1)) return 1;
-  const other = adds.findLast(p => mushaf.surah[p.start - 1] !== s);
-  return other ? (last.start < other.start ? -1 : 1) : s >= 67 ? -1 : 1;
+const added = st => [...st.passages.values()].filter(p => p.kind === 'add' && p.status === 'submitted');
+const juzOf = (mushaf, id) => juzes(mushaf).find(([, a, b]) => id >= a && id <= b)[0];
+// Which way someone is going, judged by what surrounds the last thing they added: 1 forwards, -1 backwards, 0 no telling.
+function heading(k, had, before) {
+  if (had(k + 1) && !had(k - 1)) return -1;
+  if (had(k - 1) && !had(k + 1)) return 1;
+  return before ? Math.sign(k - before) : 0;
 }
-// Where the person seems to be heading: the rest of the surah last added to, then the surahs beyond it.
+// From juz to juz. Many people start with juz 30 and work backwards; there is nothing after it either.
+export function direction(st, mushaf) {
+  const adds = added(st), last = adds.at(-1), k = last ? juzOf(mushaf, last.start) : 30;
+  if (k === 30) return -1;
+  const before = adds.map(p => juzOf(mushaf, p.start)).findLast(j => j !== k), any = j => { const z = juzes(mushaf)[j - 1]; if (z) for (let id = z[1]; id <= z[2]; id++) if (st.scheduled[id - 1]) return true; return false; };
+  return heading(k, any, before) || 1;
+}
+// Within a juz the surahs run from its beginning. Juz 30 alone is often learnt from its short surahs back.
+function fromTheEnd(st, mushaf, n) {
+  if (n !== 30) return false;
+  const adds = added(st).map(p => mushaf.surah[p.start - 1]).filter(s => s >= 78), s = adds.at(-1);
+  return !s || (heading(s, k => k >= 1 && k <= 114 && st.scheduled[mushaf.surahs[k - 1].first_ayah - 1], adds.findLast(x => x !== s)) || -1) < 0;
+}
+// Where the person seems to be heading: the rest of the surah last added to, the rest of its juz, then the juz beyond it.
 function onward(st, mushaf) {
-  const last = [...st.passages.values()].filter(p => p.kind === 'add' && p.status === 'submitted').at(-1), dir = direction(st, mushaf);
-  const from = last ? mushaf.surah[last.start - 1] : dir < 0 ? 114 : 1, out = [];
-  for (let k = from; k >= 1 && k <= 114; k += dir) { const s = mushaf.surahs[k - 1]; out.push([s.first_ayah, lastOf(s)]); }
-  return { from: last ? mushaf.surahs[from - 1].name : null, ranges: out };
+  const last = added(st).at(-1), dir = direction(st, mushaf), k = last ? juzOf(mushaf, last.start) : 30, s = last && surahOf(mushaf, last.start), all = [...Array(30).keys()].map(i => i + 1);
+  const beyond = all.filter(j => (j - k) * dir > 0).sort((a, b) => (a - b) * dir), behind = all.filter(j => (j - k) * dir < 0).sort((a, b) => (b - a) * dir);
+  const parts = juzParts(st, mushaf, k), here = s ? parts.filter(r => r[0] <= last.start && last.start <= r[1]) : [], past = s && fromTheEnd(st, mushaf, k) ? parts.filter(r => r[0] < last.start) : [];  // working back from the end, gaps come last
+  return { from: s?.name ?? null, ranges: [...here, ...past, ...parts, ...[...beyond, ...behind].flatMap(j => juzParts(st, mushaf, j))] };
 }
 
-// A juz, surah by surah, in the order the person is going.
+// A juz, surah by surah, in the order to add them.
 export function juzParts(st, mushaf, n) {
   const [, a, b] = juzes(mushaf)[n - 1], parts = [];
   for (const s of mushaf.surahs) { const x = Math.max(a, s.first_ayah), y = Math.min(b, lastOf(s)); if (x <= y) parts.push([x, y]); }
-  return direction(st, mushaf) < 0 ? parts.reverse() : parts;
+  return fromTheEnd(st, mushaf, n) ? parts.reverse() : parts;
+}
+// A list made before 29 December 2026 had every juz lined up from its end. Only juz 30 stays that way; a juz someone has put in
+// an order of their own is left alone.
+export function fromTheStart(items, mushaf) {
+  const out = [...items]; let i = 0;
+  while (i < out.length) {
+    const k = juzOf(mushaf, out[i][0]); let j = i + 1; while (j < out.length && juzOf(mushaf, out[j][0]) === k && out[j][1] < out[j - 1][0]) j++;
+    if (k !== 30 && j - i > 1 && !out.some((r, n) => (n < i || n >= j) && juzOf(mushaf, r[0]) === k)) out.splice(i, j - i, ...out.slice(i, j).reverse());
+    i = j;
+  }
+  return out;
 }
 
 // The next `most` pieces of the list, or of where they are heading when nothing is lined up.

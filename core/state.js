@@ -17,7 +17,8 @@
 //   pair      {ayah, to, day}                                                 an ayah mixed up with another, added afterwards
 //   note      {ayah, text, with}                                             a tip on an ayah, or on a pair (latest wins)
 //   goal      {juz: [..], by} or {off: true}                                  what to have in the schedule, and by when
-//   queue     {items: [[start, end]]}                                        new material lined up, in order (latest wins)
+//   queue     {items: [[start, end]], v}                                     new material lined up, in order (latest wins); v: 2 since
+//                                                                            a juz is lined up from its beginning
 //   break     {on, day}                                                      hold the run of days while ill or travelling
 //   reminders {on, sub, tz}                                                  whether, and how, to remind this device
 //   test      {day, asked: [ids], ahead, missed: [ids]}                       a short test; missed ayahs count as Again that day
@@ -25,6 +26,7 @@
 import { DEFAULTS } from './config.js';
 import { toDay } from './days.js';
 import { AGAIN, GOOD, HARD, REVIEW, Scheduler } from './fsrs.js';
+import { fromTheStart } from './upnext.js';
 
 export const GRADE = { again: AGAIN, hard: HARD, good: GOOD };
 export const NAME = { 1: 'again', 2: 'hard', 3: 'good' };
@@ -104,7 +106,7 @@ export function buildState(mushaf, events) {
       for (const p of list.slice(1)) { for (const q of passages.values()) if (q.joined === p.id) q.joined = first.id; p.status = 'dropped'; p.joined = first.id; if (p.alone) { p.end = p.alone; delete p.alone; } }
     } else if (e.type === 'break') breaks.push(e);
     else if (e.type === 'reminders') reminders.set(e.dev, e);
-    else if (e.type === 'queue') queue = e.items;
+    else if (e.type === 'queue') queue = e.v ? e.items : fromTheStart(e.items, mushaf);
     else if (e.type === 'goal') goal = e.off ? null : { juz: e.juz, by: e.by };
     else if (e.type === 'pair') pairs.push(e);
     else if (e.type === 'heard') { const p = passages.get(e.pid); if (p && !p.recorded) p.recorded = e.seconds; }

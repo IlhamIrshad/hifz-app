@@ -7,13 +7,13 @@ import { planDay } from './planner.js';
 import { prefix } from './picker.js';
 import { KeyedRandom, unit } from './repeatable.js';
 import { juzes, streak } from './streak.js';
-import { juzParts, nextPiece } from './upnext.js';
+import { direction, juzParts, nextPiece } from './upnext.js';
 
 const HORIZON = 300, SPARE = 0.1, LEAST_SPARE = 3;  // days ahead at most; "tight" below a tenth of the time left, or 3 days
 const BENEFIT = 7, SELDOM = 0.9;  // days; below this share, revising every day is the first thing to suggest
 const LADDER = [[null, 2], [10, 1], [10, 2], [15, 2], [20, 2], [20, 3], [30, 3]];  // pages a day, new pieces a day: gentlest first
 
-export const goalRanges = (st, mushaf, goal) => { const list = [...goal.juz].sort((a, b) => a - b), parts = list.map(j => juzParts(st, mushaf, j)); return (parts.length > 1 && parts[0][0][0] > parts[0].at(-1)[0] ? parts.reverse() : parts).flat(); };
+export const goalRanges = (st, mushaf, goal) => { const dir = direction(st, mushaf); return [...goal.juz].sort((a, b) => (a - b) * dir).flatMap(j => juzParts(st, mushaf, j)); };
 export const goalName = goal => { const [a, b] = [Math.min(...goal.juz), Math.max(...goal.juz)]; return a === b ? `Juz ${a}` : `Juz ${a} to ${b}`; };
 
 // The share of days revised over the last four weeks, counting a full week on top as the benefit of the doubt: a few

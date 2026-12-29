@@ -29,9 +29,9 @@ function keep(list) {
   for (const e of list) {
     if (e.type === 'checker') { events.push(e); continue; }
     if (e.type !== 'position' || e.state !== 'locked' || !e.observed[0]) continue;
-    const { surah, ayah, word } = e.observed[0].word, now = `${surah}:${ayah}:${word}`;
-    const of = words.get(`${surah}:${ayah}`) || null; events.push({ type: e.type, state: e.state, timeMs: e.timeMs, observed: [{ word: { surah, ayah, word, of } }] });
-    if (now !== last) { last = now; postMessage({ type: 'at', surah, ayah, word, of, t: e.timeMs / 1000 }); }
+    const { word: { surah, ayah, word }, confidence: fit, span } = e.observed[0], now = `${surah}:${ayah}:${word}`, since = span?.start && { surah: span.start.surah, ayah: span.start.ayah };  // since: where the present match starts, which shows a leap
+    const of = words.get(`${surah}:${ayah}`) || null; events.push({ type: e.type, state: e.state, timeMs: e.timeMs, observed: [{ word: { surah, ayah, word, of }, fit, since }] });
+    if (now !== last) { last = now; postMessage({ type: 'at', surah, ayah, word, of, t: e.timeMs / 1000, fit, since }); }
   }
 }
 const steps = {

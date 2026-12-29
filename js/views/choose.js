@@ -73,7 +73,7 @@ async function front(root) {
   const suggest = [working && [working, working.on ? `the rest of juz ${working.juz}` : `juz ${working.juz}`], after && [after, `juz ${after.juz}`]].filter(Boolean);
   fill(root, el('div', { class: 'home' }, [
     el('h1', {}, 'Add'),
-    first ? el('section', { class: 'next' }, [el('small', {}, n.listed.length ? 'Next in your list' : n.from && n.from !== first.start.name ? `Carry on from ${n.from}` : 'Carry on'), el('h2', {}, first.name), el('p', {}, `${plural(first.ayahs, 'ayah')}, ${first.length}`), verdict(p), go, el('a', { class: 'quiet-link', href: `#/add?${new URLSearchParams(span(first))}` }, 'Look at it first')])
+    first ? el('section', { class: 'next' }, [el('small', {}, n.listed.length ? `Next in your list${n.starts ? `, starting juz ${n.starts}` : ''}` : n.starts && n.from ? `Next, juz ${n.starts}` : n.from && n.from !== first.start.name ? `Carry on from ${n.from}` : 'Carry on'), el('h2', {}, first.name), el('p', {}, `${plural(first.ayahs, 'ayah')}, ${first.length}`), verdict(p), go, el('a', { class: 'quiet-link', href: `#/add?${new URLSearchParams(span(first))}` }, 'Look at it first')])
       : el('section', { class: 'next' }, [el('h2', {}, 'The whole mushaf is in your schedule'), el('p', {}, 'There is nothing left to add.')]),
     el('section', {}, [el('h2', { class: 'split' }, ['Up next', n.listed.length ? el('span', {}, `${plural(n.left, 'piece')} lined up`) : null]),
       n.listed.length ? el('ul', { class: 'later plain' }, n.pieces.slice(1).map(x => el('li', {}, [el('b', {}, x.name), el('span', {}, x.length)]))) : null,

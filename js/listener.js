@@ -1,6 +1,9 @@
 // The second listener on this device: downloading it once, and having it listen to a recording. The sound never leaves
 // the device; it goes from the recording to a worker and is thrown away.
+import { leaps } from '../core/leaps.js';
 import { placesToCheck, progress } from '../core/listening.js';
+import { alike } from '../core/similar.js';
+import { similarTable } from './ayahsheet.js';
 import { device } from './device.js';
 import { load } from './recorder.js';
 import { within } from './fetchall.js';
@@ -73,6 +76,8 @@ export async function heardBefore(pid, span) {
 }
 // Places someone has listened to and found fine, so they aren't offered again.
 export async function keepFine(pid, fine) { const all = await store.get(HEARD) || {}; if (all[pid]) { all[pid].fine = fine; await store.set(HEARD, all); } }
+// Marks made before the answer came were filled in with the verse that was heard: once is enough.
+export async function keepTold(pid) { const all = await store.get(HEARD) || {}; if (all[pid]) { all[pid].told = true; await store.set(HEARD, all); } }
 export async function forgetHeard(pid) { const all = await store.get(HEARD) || {}; if (pid in all) { delete all[pid]; await store.set(HEARD, all); } }
 
 export async function tidyHeard(openPids) { const all = await store.get(HEARD) || {}, keep = Object.fromEntries(Object.entries(all).filter(([k]) => openPids.includes(k))); if (Object.keys(keep).length !== Object.keys(all).length) await store.set(HEARD, keep); }
@@ -92,7 +97,9 @@ function openEngine({ from, to }, on = {}) {
   worker.postMessage({ type: 'open', folder: FOLDER, store: STORE, from, to });
   return { heard, isReady, ask: (m, move) => worker.postMessage(m, move || []), stop: why => { worker.terminate(); no(new Error(why || 'Stopped.')); } };
 }
-const answer = ({ span, from, to, end = to, idOf }, { events, pauses, seconds }, took) => ({ span, seconds: Math.round(seconds), took: Math.round(took * 10) / 10, ...placesToCheck(events, { from: idOf(`${from.surah}:${from.ayah}`), to: idOf(`${to.surah}:${to.ayah}`), end: idOf(`${end.surah}:${end.ayah}`), idOf, pauses }) });
+// What is needed to tell a leap to another verse from a slip. Without the table of similar verses, fewer are recognised.
+async function verses() { const m = device.api.mushaf; await similarTable().catch(() => {}); return { lines: id => m.lengths[id - 1], surah: id => m.surah[id - 1], alike: alike(m.similar || []) }; }
+const answer = async ({ span, from, to, end = to, idOf }, { events, pauses, seconds }, took) => ({ span, seconds: Math.round(seconds), took: Math.round(took * 10) / 10, ...placesToCheck(events, { from: idOf(`${from.surah}:${from.ayah}`), to: idOf(`${to.surah}:${to.ayah}`), end: idOf(`${end.surah}:${end.ayah}`), idOf, pauses, ...await verses() }) });
 const keepAnswer = async (pid, out) => { await store.set(HEARD, { ...await store.get(HEARD), [pid]: out }); return out; };
 
 // Listen to a passage's recording. onProgress gets 0 to 1. The answer is kept until the passage is submitted.
@@ -111,7 +118,7 @@ export function listenTo(what, onProgress = () => {}) {
       await store.set(NOTE, { pid, seconds });
       engine = openEngine(what, { progress: m => { for (const f of mine.watch) f(m.done / seconds); } }); mine.stop = () => engine.stop();
       engine.ask({ type: 'sound', sound, rate: RATE }, [sound.buffer]); engine.ask({ type: 'end' });
-      return await keepAnswer(pid, answer(what, await engine.heard, (performance.now() - began) / 1000));
+      return await keepAnswer(pid, await answer(what, await engine.heard, (performance.now() - began) / 1000));
     } finally { engine?.stop(); await store.forget(NOTE); if (job === mine) job = null; }
   })();
   return mine.result;
@@ -130,8 +137,11 @@ export async function follow(what) {
   const note = await store.get(NOTE); if (note?.live) { await store.set(TROUBLE, (await store.get(TROUBLE) || 0) + 1); await store.forget(NOTE); }
   if (await liveOff()) return null;
   const m = device.api.mushaf; what = { ...what, idOf: r => m.resolve(r) };
-  const { pid, idOf } = what, last = idOf(`${what.end.surah}:${what.end.ayah}`); let engine = null, place = null, walk = progress(last), sent = 0, live = false, tell = () => {};
-  const warm = () => engine ??= openEngine(what, { at: m => { const id = idOf(`${m.surah}:${m.ayah}`); if (id) { place = { id, word: m.word, of: m.of, t: m.t }; walk.step(id, m.word, m.of); tell({ ...place, left: Math.max(0, last - id), done: walk.done, past: walk.past }); } } });
+  const { pid, idOf } = what, last = idOf(`${what.end.surah}:${what.end.ayah}`); const first = idOf(`${what.from.surah}:${what.from.ayah}`), most = idOf(`${what.to.surah}:${what.to.ayah}`); let engine = null, place = null, words = [], known = null, walk = progress(last), sent = 0, live = false, tell = () => {};
+  const warm = () => engine ??= openEngine(what, { at: m => { const id = idOf(`${m.surah}:${m.ayah}`); if (id) { place = { id, word: m.word, of: m.of, t: m.t }; words.push({ ...place, fit: m.fit, since: m.since ? { id: idOf(`${m.since.surah}:${m.since.ayah}`) } : null }); walk.step(id, m.word, m.of); tell({ ...place, left: id >= first && id <= last ? last - id : null, done: walk.done, past: walk.past }); } } });
+  verses().then(v => { known = v; });
+  // Still somewhere else since they left their place? Then that is where they need help, not where they are now.
+  const gone = () => { const l = known && leaps(words, { from: first, to: walk.past ?? last, ...known }).at(-1); return l && !l.back ? { id: l.id, to: l.to } : null; };
   warm();  // it takes a few seconds to load: begin while the cue is being read
   return {
     onPlace(f) { tell = f; },
@@ -145,16 +155,16 @@ export async function follow(what) {
     forget: () => forgetHeard(pid),
     leave() { if (!live) this.cancel(); },  // the screen was left without recording
     // The sound from the first moment of the recording on, in whatever rate the microphone gives.
-    begin() { if (live) { engine?.stop(); engine = null; } warm(); live = true; place = null; walk = progress(last); sent = 0; store.set(NOTE, { pid, live: true }); forgetHeard(pid); },
+    begin() { if (live) { engine?.stop(); engine = null; } warm(); live = true; place = null; words = []; walk = progress(last); sent = 0; store.set(NOTE, { pid, live: true }); forgetHeard(pid); },
     hear(sound, rate) { if (live && engine) { sent += sound.length / rate; engine.ask({ type: 'sound', sound, rate }, [sound.buffer]); } },
     past: () => walk.past,  // the last ayah recited in full after the end of the passage
-    where: () => place && { ...place, ago: sent - place.t },
+    where: () => place && { ...place, ago: sent - place.t, jump: gone(), inside: place.id >= first && place.id <= most },
     // The recording has ended: finish what is left, and keep the answer as if the recording had been listened to.
     end() {
       if (!live || !engine) return;
       const mine = { pid, watch: new Set() }, e = engine, before = job?.result, began = performance.now(); engine = null; live = false;
       mine.stop = () => e.stop(); e.ask({ type: 'end' });
-      mine.result = (async () => { try { await before?.catch(() => {}); return await keepAnswer(pid, { ...answer(what, await e.heard, (performance.now() - began) / 1000), live: true }); } finally { e.stop(); await store.forget(NOTE); await store.forget(TROUBLE); if (job === mine) job = null; } })();
+      mine.result = (async () => { try { await before?.catch(() => {}); return await keepAnswer(pid, { ...await answer(what, await e.heard, (performance.now() - began) / 1000), live: true }); } finally { e.stop(); await store.forget(NOTE); await store.forget(TROUBLE); if (job === mine) job = null; } })();
       mine.result.catch(() => {}); job = mine;
     },
     cancel() { engine?.stop(); engine = null; live = false; place = null; store.forget(NOTE); },

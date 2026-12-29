@@ -111,7 +111,7 @@ export async function render(root, pid) {
     // stuck without anyone to prompt: look at one ayah, and mark it, without stopping the recording
     const looked = el('div', { class: 'looked', 'aria-live': 'polite' }), shown = new Set(), byPeek = () => Object.entries(st.marks.self).filter(([, m]) => m.peek).map(([id]) => +id);
     const tell = () => fill(looked, byPeek().map(id => el('p', {}, [`${nameOf(id)} is marked Again. `, el('button', { class: 'small', onclick: () => { delete st.marks.self[id]; saveMarks.self(); tell(); } }, 'Undo')])));
-    const look = peek && el('button', { onclick: () => peek({ pages: d.pages, gradable, limit: d.limit?.id, shown, last: Math.max(...shown, ...byPeek(), 0) || null, seconds: rec.seconds?.(), where: rec.seconds?.() != null ? live?.where() : null, recording: () => rec.seconds?.() != null, mark: id => { st.marks.self[id] = { grade: 'again', error: 'stuck', jump: null, peek: true }; saveMarks.self(); tell(); } }) }, 'I’m stuck: peek');
+    const look = peek && el('button', { onclick: () => peek({ pages: d.pages, gradable, limit: d.limit?.id, shown, last: Math.max(...shown, ...byPeek(), 0) || null, seconds: rec.seconds?.(), where: rec.seconds?.() != null ? live?.where() : null, recording: () => rec.seconds?.() != null, mark: (id, jump = null) => { st.marks.self[id] = { grade: 'again', error: jump ? 'jump' : 'stuck', jump, peek: true }; saveMarks.self(); tell(); } }) }, 'I’m stuck: peek');
     tell();
     fill(root, 
       el('h1', {}, isAdd ? 'Recite the new material' : 'Recite'),
@@ -205,18 +205,20 @@ export async function render(root, pid) {
   }
   function bigFoot(close) {
     const t = tallyOf(st.marks[st.attempt]), a = lastTap && d.pages.flatMap(p => p.ayahs).find(x => x.id === lastTap), m = a && st.marks[st.attempt][a.id];
-    const why = m?.grade === 'again' ? el('div', { class: 'why' }, [el('span', {}, `${a.surah}:${a.ayah}`), ...ERRORS.slice(1).map(([v, l]) => el('button', { class: 'small', 'aria-pressed': m.error === v, onclick: () => { setError(a.id, m.error === v ? null : v); big?.refresh(); if (m.error === 'jump') askJump(a); } }, v === 'jump' && m.jump ? `Jumped to ${m.jump}` : SHORT[v] || l))]) : null;
+    const why = m?.grade === 'again' ? el('div', { class: 'why' }, [el('span', {}, `${a.surah}:${a.ayah}`), ...ERRORS.slice(1).map(([v, l]) => el('button', { class: 'small', 'aria-pressed': m.error === v, onclick: () => { setError(a.id, m.error === v ? null : v); big?.refresh(); if (m.error === 'jump' && !m.jump) askJump(a); } }, v === 'jump' && m.jump ? `Jumped to ${m.jump}` : SHORT[v] || l))]) : null;
     return [why, el('div', { class: 'big-bar' }, [el('span', {}, [t.again ? `${t.again} Again` : '', t.hard ? `${t.hard} Hard` : ''].filter(Boolean).join(', ') || 'Tap an ayah: once for Hard, twice for Again'), el('button', { class: 'primary', onclick: close }, 'Done')])];
   }
   // Which verse was it? Likely ones are suggested, where the app can.
   async function askJump(a) {
     if (!pickJump) return;
     const m = st.marks[st.attempt][a.id];
-    try { const r = await pickJump(`${a.surah}:${a.ayah}`, m.jump); if (r !== null && here()) { m.jump = r || null; saveMarks[st.attempt](); } } catch (e) { toast(e.message, 'error'); }
+    try { const r = await pickJump(`${a.surah}:${a.ayah}`, m.jump, wentTo(a.id) || wentTo(a.id + 1) || wentTo(a.id - 1)); if (r !== null && here()) { m.jump = r || null; saveMarks[st.attempt](); } } catch (e) { toast(e.message, 'error'); }
     if (big) big.refresh(); else if (here()) panel();
   }
   const verseName = ref => `${META.surahs[+ref.split(':')[0] - 1].name} ${ref}`;
-  function setError(id, error) { const m = st.marks[st.attempt][id]; m.error = error; if (error !== 'jump') m.jump = null; saveMarks[st.attempt](); }
+  // The verse the second listener heard them go to instead of this ayah, if any.
+  const wentTo = id => st.jumps?.get(id) || null;
+  function setError(id, error) { const m = st.marks[st.attempt][id]; m.error = error; m.jump = error === 'jump' ? m.jump || wentTo(id) : null; saveMarks[st.attempt](); }
 
   function refreshOverlay() {
     for (const [id, list] of groups) for (const g of list) {
@@ -233,7 +235,7 @@ export async function render(root, pid) {
     const cur = marks[id]?.grade || 'good';
     const next = ORDER[(ORDER.indexOf(cur) + 1) % 3];
     if (next === 'good') delete marks[id];
-    else marks[id] = { grade: next, error: next === 'again' ? (marks[id]?.error || null) : null, jump: next === 'again' ? (marks[id]?.jump || null) : null };
+    else { const jump = next === 'again' ? marks[id]?.jump || wentTo(id) : null; marks[id] = { grade: next, error: next === 'again' ? marks[id]?.error || (jump ? 'jump' : null) : null, jump }; }
     if (st.attempt === 'partner' && !st.partnerDone) { st.partnerDone = true; quietly(save('partner', { partner_done: true })); }
     else saveMarks[st.attempt]();
     refreshOverlay(); st.places?.refresh();
@@ -280,9 +282,13 @@ export async function render(root, pid) {
       if (!p || !here() || st.stage !== 'grade') return;
       st.player = p; p.side.append(submitBtn); fill(dockEl, p.bar); panel();
       // where there is a second listener: the places it suggests hearing again. Marking there is the same as tapping the page.
-      const mark = (id, grade) => { if (grade === 'good') delete st.marks.self[id]; else st.marks.self[id] = { grade, error: null, jump: null }; saveMarks.self(); refreshOverlay(); panel(); };
+      const mark = (id, grade, { jump = null, error = null } = {}) => { if (grade === 'good') delete st.marks.self[id]; else st.marks.self[id] = { grade, error: jump ? 'jump' : error, jump }; saveMarks.self(); refreshOverlay(); panel(); };
       const places = await placesBox?.({ pid, span, from: d.start, to: d.limit || d.end, end: d.end }, { gradable, gradeOf: id => st.marks.self[id]?.grade || 'good', mark, play: t => p.playAt(t), filtered: p.filtered,
-        heard: r => { st.timeline = r.timeline || []; p.mark(r.places.map(x => x.at + 4)); early(); }, stopAt: st.upto ? null : stopAt, goTo: id => goTo(id).catch(e => toast(e.message, 'error')), recited: d.recited?.id || d.end.id });
+        heard: (r, jumps) => {
+          st.jumps = jumps; let filled = false;  // ayahs already marked Again get the verse they were left for, once
+          if (!r.told) for (const [id, ref] of jumps || []) { const m = st.marks.self[id]; if (m?.grade === 'again' && !m.jump && (!m.error || m.error === 'jump')) { m.error = 'jump'; m.jump = ref; filled = true; } }
+          if (filled) { saveMarks.self(); panel(); }
+          st.timeline = r.timeline || []; p.mark(r.places.map(x => x.at + 4)); early(); }, stopAt: st.upto ? null : stopAt, goTo: id => goTo(id).catch(e => toast(e.message, 'error')), recited: d.recited?.id || d.end.id });
       if (places && here() && st.stage === 'grade') { st.places = places; root.querySelector('.review-grid').before(places.box); }
     });
   }
@@ -317,7 +323,7 @@ export async function render(root, pid) {
     if (m.grade === 'again') {
       const sel = el('select', { 'aria-label': `Error type for ${a.surah}:${a.ayah}` },
         ERRORS.map(([v, l]) => el('option', { value: v, selected: (m.error || '') === v }, l)));
-      sel.addEventListener('change', () => { setError(id, sel.value || null); panel(); if (m.error === 'jump') askJump(a); });
+      sel.addEventListener('change', () => { setError(id, sel.value || null); panel(); if (m.error === 'jump' && !m.jump) askJump(a); });
       li.append(sel);
       if (m.error === 'jump' && pickJump) li.append(el('button', { onclick: () => askJump(a) }, m.jump ? `Jumped to ${verseName(m.jump)}` : 'Which verse did you jump to?'));
       else if (m.error === 'jump') {

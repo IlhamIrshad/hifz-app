@@ -64,7 +64,7 @@ export async function recordBox(pid, span, onChange, { more = null, live = null,
     live?.begin();
     const time = el('b', { class: 'time' }, '0:00'), bar = el('i'), quiet = el('p', { class: 'muted', hidden: true }, 'No sound picked up yet. Check that the microphone isn’t covered.'), heard = el('p', { class: 'muted heard' }), arrived = el('div', { class: 'arrived', role: 'status', hidden: true });
     live?.onPlace(p => {
-      heard.textContent = p.done ? `Hearing you at ${live.name(p.id)}` : `Hearing you at ${live.name(p.id)}${p.left > 3 ? '' : p.left ? `, ${p.left} ayah${p.left === 1 ? '' : 's'} to go` : ', the last one'}`;
+      heard.textContent = p.done ? `Hearing you at ${live.name(p.id)}` : `Hearing you at ${live.name(p.id)}${p.left === null || p.left > 3 ? '' : p.left ? `, ${p.left} ayah${p.left === 1 ? '' : 's'} to go` : ', the last one'}`;
       if (!p.done) return;
       box.classList.add('there'); arrived.hidden = false; const say = live.arrived(p); if (say.join() !== arrived.dataset.said) { arrived.dataset.said = say.join(); fill(arrived, el('b', {}, say[0]), el('p', {}, say[1])); }
     });

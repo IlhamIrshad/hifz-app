@@ -18,9 +18,14 @@ export function readRef(text) {
 }
 
 // ask: 'jump' to choose a verse; the promise gives its ref, '' for "not sure", or null when closed without choosing.
-export async function ayahSheet(ref, { ask = null, chosen = null } = {}) {
+// heard: the verse the second listener heard them go to. It comes first.
+export async function ayahSheet(ref, { ask = null, chosen = null, heard = null } = {}) {
   await similarTable();
   const a = await api(`/api/ayah-sheet?ref=${encodeURIComponent(ref)}`);
+  if (heard && heard !== a.ref) {
+    const had = a.similar.list.find(v => v.ref === heard), [c] = had ? [had.crop] : await api(`/api/crops?refs=${heard}`);
+    a.similar.list = [{ ref: heard, name: c.ayah.name, crop: c, why: `heard in your recording${had ? `, ${had.why}` : ''}`, heard: true }, ...a.similar.list.filter(v => v !== had)];
+  }
   return new Promise(done => {
     let picked = chosen;
     const list = el('div', { class: 'verses' }), other = el('input', { type: 'text', placeholder: 'For example 107:3, or al-Ma’un 3', 'aria-label': 'Another verse', autocapitalize: 'off', autocomplete: 'off' }), found = el('div');
@@ -30,7 +35,7 @@ export async function ayahSheet(ref, { ask = null, chosen = null } = {}) {
       : el('a', { class: 'verse', href: `#/page/${v.crop.ayah.page}` }, [el('span', { class: 'verse-top' }, [el('b', {}, `${v.name} ${v.ref}`), el('small', {}, v.why)]), crop(v.crop)]);
     const extra = [];  // verses typed in
     function draw() {
-      fill(list, a.similar.close || !a.similar.list.length ? null : el('p', { class: 'muted small-note' }, 'Nothing is very close to this one. These are the nearest.'), [...a.similar.list, ...extra.filter(x => !a.similar.list.some(y => y.ref === x.ref))].map(verse),
+      fill(list, a.similar.close || !a.similar.list.length || a.similar.list[0].heard ? null : el('p', { class: 'muted small-note' }, 'Nothing is very close to this one. These are the nearest.'), [...a.similar.list, ...extra.filter(x => !a.similar.list.some(y => y.ref === x.ref))].map(verse),
         !a.similar.list.length ? el('p', { class: 'muted small-note' }, 'No other verse is close to this one.') : null);
       if (ask) { save.textContent = picked ? `Save: ${picked}` : 'Save'; }
     }
@@ -55,4 +60,4 @@ export async function ayahSheet(ref, { ask = null, chosen = null } = {}) {
     draw(); document.body.append(box); document.documentElement.classList.add('has-sheet'); box.querySelector('button').focus({ preventScroll: true });
   });
 }
-export const pickJump = (ref, chosen) => ayahSheet(ref, { ask: 'jump', chosen });
+export const pickJump = (ref, chosen, heard) => ayahSheet(ref, { ask: 'jump', chosen, heard });

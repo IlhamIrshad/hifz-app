@@ -3,6 +3,9 @@
 export const WHY = { own: 'you’ve mixed these up before', w: 'almost the same words', l: 'often mixed up', s: 'similar words', h: 'sounds alike', b: 'follows a similar ayah', next: 'the next ayah' };
 const KNOWN = 1.5, SAME_SURAH = 1.15, OWN = 500, LEAST = 60, CLOSE = 90;  // scores are hundredths
 
+// How alike the table says two verses are, in hundredths: 0 when it doesn't pair them.
+export const alike = table => (a, b) => { const look = (x, y) => { const r = table[x - 1] || []; for (let k = 0; k < r.length; k += 3) if (r[k] === y) return r[k + 1]; return 0; }; return Math.max(look(a, b), look(b, a)); };
+
 // Every pair this person has mixed up: from their marks, and from what they added later.
 export function ownPairs(st, mushaf) {
   const pairs = new Map(), add = (from, ref, day) => { const to = mushaf.resolve(ref); if (!to || to === from) return; const k = `${from}-${to}`, x = pairs.get(k) || { from, to, times: 0, last: '' }; x.times++; if (day > x.last) x.last = day; pairs.set(k, x); };
