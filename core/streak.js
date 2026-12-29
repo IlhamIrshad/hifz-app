@@ -69,6 +69,7 @@ export function finishFacts(st, mushaf, p, today, { left, leftLength, most = 3 }
     if (surahs.length && !juz.length) say(`${list(surahs)} ${surahs.length === 1 ? 'is' : 'are'} complete`, 'Every ayah is now in your schedule');
   }
   if (repaired.length) say(`${plural(repaired.length, 'slip')} repaired`, `${refs(repaired)} went wrong last time`);
+  if (p.extra) say(`${plural(p.extra, 'extra ayah')} recited`, `Up to ${mushaf.ref(p.end)}, counted as reviewed today`);
   if (found.length) {
     const back = Math.min(...found.map(id => st.snap.due[id - 1])), when = back - toDay(today);
     say(`${plural(found.length, p.kind === 'add' ? 'slip' : 'new slip')} found`, `${refs(found)} ${found.length === 1 ? 'comes' : 'come'} back ${when <= 1 ? 'tomorrow' : `on ${weekday(toIso(back))}`}`);

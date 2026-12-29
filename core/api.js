@@ -30,11 +30,18 @@ export function createApi(mushaf, log, { today = null } = {}) {
     if (!p) throw new UserError(`no passage ${pid}`);
     return p;
   };
-  const gradable = p => {
+  const gradable = (p, to = p.end) => {
     if (p.status === 'submitted') return p.graded;
     const st = state(), ids = [];
-    for (let id = p.start; id <= p.end; id++) if (p.kind !== 'add' || !(st.scheduled[id - 1] || st.paused[id - 1])) ids.push(id);
+    for (let id = p.start; id <= to; id++) if (p.kind !== 'add' || !(st.scheduled[id - 1] || st.paused[id - 1])) ids.push(id);
     return ids;
+  };
+  // How far past its end a review can be recited and graded: what follows in the schedule without a gap, as much again as
+  // the longest passage. New material ends where it was chosen to.
+  const limitOf = p => {
+    let to = p.end;
+    if (p.kind !== 'add' && p.status === 'open') { const st = state(), most = longestPassage(st.cfg) + 1e-9; while (to < mushaf.n && st.scheduled[to] && mushaf.lines(p.end + 1, to + 1) <= most) to++; }
+    return to;
   };
   const linesOf = p => mushaf.lines(p.start, p.end);
   const reviewOf = (p, id) => state().history.get(id).find(r => r.submit === p.submit);
@@ -56,14 +63,15 @@ export function createApi(mushaf, log, { today = null } = {}) {
     return { seconds: all.length ? round((all[(all.length - 1) >> 1] + all[all.length >> 1]) / 2, 2) : PACE, known: all.length > 0 };
   }
   function detail(pid) {
-    const p = passage(pid), st = state(), out = summary(p), grade = gradable(p), can = new Set(grade);
+    const p = passage(pid), st = state(), out = summary(p), limit = limitOf(p), to = p.status === 'open' && p.draft.upto > p.end ? Math.min(p.draft.upto, limit) : p.end, grade = gradable(p, to), can = new Set(grade);
+    out.limit = mushaf.brief(limit); out.recited = to > p.end ? mushaf.brief(to) : null;  // recited past the end
     out.pages = [];
-    for (let pg = mushaf.page[p.start - 1]; pg <= mushaf.page[p.end - 1]; pg++) {
+    for (let pg = mushaf.page[p.start - 1]; pg <= mushaf.page[to - 1]; pg++) {
       const info = mushaf.pageInfo(pg);
       info.ayahs = [];
       for (let id = info.first_ayah; id <= info.last_ayah; id++) {
         info.ayahs.push({ id, surah: mushaf.surah[id - 1], ayah: mushaf.no[id - 1], rects: mushaf.rects[id - 1],
-          in_passage: p.start <= id && id <= p.end, gradable: can.has(id), in_schedule: !!st.scheduled[id - 1] });
+          in_passage: p.start <= id && id <= to, gradable: can.has(id), in_schedule: !!st.scheduled[id - 1] });
       }
       out.pages.push(info);
     }
@@ -223,8 +231,8 @@ export function createApi(mushaf, log, { today = null } = {}) {
   function submit(pid, body, day) {
     const p = passage(pid), whole = p.end, upto = +(body.upto ?? p.draft?.upto ?? whole) || whole;
     if (p.status !== 'open') throw new UserError(p.status === 'submitted' ? 'this passage is already submitted' : 'this passage was dropped');
-    if (!(upto >= p.start && upto <= whole)) throw new UserError('that ayah isn’t in this passage');
-    const ids = gradable(p).filter(id => id <= upto), said = marks => marks && Object.fromEntries(Object.entries(marks).filter(([id]) => +id <= upto));  // nothing after where they stopped is graded
+    if (!(upto >= p.start && upto <= limitOf(p))) throw new UserError('that ayah isn’t in this passage');
+    const ids = gradable(p, upto).filter(id => id <= upto), said = marks => marks && Object.fromEntries(Object.entries(marks).filter(([id]) => +id <= upto));  // nothing after where they stopped is graded
     if (!ids.length) throw new UserError('nothing to grade: every ayah here is already in the schedule');
     if (p.kind !== 'add') { const st = state(); for (const id of ids) if (!st.scheduled[id - 1]) throw new UserError(`ayah ${id} is not in the schedule`); }
     const allowed = new Set(ids), self = 'self' in body ? body.self : p.draft.self;
@@ -453,7 +461,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
         const p = passage(b);
         if (p.status !== 'open') throw new UserError('this passage is already submitted');
         if (body.attempt && !['self', 'partner'].includes(body.attempt)) throw new UserError('attempt must be self or partner');
-        const upto = 'upto' in body ? { upto: body.upto >= p.start && body.upto < p.end ? +body.upto : null } : {};
+        const upto = 'upto' in body ? { upto: body.upto >= p.start && body.upto <= limitOf(p) && +body.upto !== p.end ? +body.upto : null } : {};
         log.draft(b, body.attempt || 'partner', { ...upto, ...(body.attempt ? { attempt: body.attempt, marks: body.marks || {} } : {}), ...(typeof body.partner_done === 'boolean' ? { partner_done: body.partner_done } : {}) });
         // marks change nothing but this passage's draft, so there is no need to work everything out again
         if (body.attempt) p.draft[body.attempt] = body.marks || {};

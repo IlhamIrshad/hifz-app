@@ -62,8 +62,12 @@ export async function recordBox(pid, span, onChange, { more = null, live = null,
     } catch (err) { toast(err.message, 'error'); await idle(); return; } finally { starting = false; }
     if (!running) return;  // left the screen before it started
     live?.begin();
-    const time = el('b', { class: 'time' }, '0:00'), bar = el('i'), quiet = el('p', { class: 'muted', hidden: true }, 'No sound picked up yet. Check that the microphone isn’t covered.'), heard = el('p', { class: 'muted heard' });
-    live?.onPlace(p => { heard.textContent = `Hearing you at ${live.name(p.id)}`; });
+    const time = el('b', { class: 'time' }, '0:00'), bar = el('i'), quiet = el('p', { class: 'muted', hidden: true }, 'No sound picked up yet. Check that the microphone isn’t covered.'), heard = el('p', { class: 'muted heard' }), arrived = el('div', { class: 'arrived', role: 'status', hidden: true });
+    live?.onPlace(p => {
+      heard.textContent = p.done ? `Hearing you at ${live.name(p.id)}` : `Hearing you at ${live.name(p.id)}${p.left > 3 ? '' : p.left ? `, ${p.left} ayah${p.left === 1 ? '' : 's'} to go` : ', the last one'}`;
+      if (!p.done) return;
+      box.classList.add('there'); arrived.hidden = false; const say = live.arrived(p); if (say.join() !== arrived.dataset.said) { arrived.dataset.said = say.join(); fill(arrived, el('b', {}, say[0]), el('p', {}, say[1])); }
+    });
     timer = setInterval(() => {
       if (!running) return;
       time.textContent = clock(running.seconds());
@@ -74,7 +78,7 @@ export async function recordBox(pid, span, onChange, { more = null, live = null,
       el('i', { class: 'rec-dot on', 'aria-hidden': 'true' }), el('span', {}, 'Recording'), time,
       el('span', { class: 'level', 'aria-hidden': 'true' }, bar),
       el('button', { class: 'small', onclick: async () => { live?.cancel(); await running?.stop(); await erase(pid); await idle(); } }, 'Discard'),
-    ]), live ? heard : null, quiet, HEADPHONES.test(running.mic) ? el('p', { class: 'muted' }, `Recording through ${running.mic}. Headphone microphones often sound muffled, so take them off if you can.`) : null, trouble);
+    ]), arrived, live ? heard : null, quiet, HEADPHONES.test(running.mic) ? el('p', { class: 'muted' }, `Recording through ${running.mic}. Headphone microphones often sound muffled, so take them off if you can.`) : null, trouble);
     active = finish;
     document.addEventListener('visibilitychange', onVisible);
     stayAwake();
@@ -82,7 +86,7 @@ export async function recordBox(pid, span, onChange, { more = null, live = null,
   }
 
   function settle() {
-    running = null; clearInterval(timer);
+    box.classList.remove('there'); running = null; clearInterval(timer);
     document.removeEventListener('visibilitychange', onVisible);
     lock?.release?.().catch(() => {}); lock = null;
     if (box.isConnected) idle();

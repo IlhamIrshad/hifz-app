@@ -28,9 +28,21 @@ export function quietSpells(loud, least = PAUSE_SECONDS) {
   return out;
 }
 
+// How far someone has got, a step at a time: whether they have reached the end of the passage, and what they recited in full
+// after it. An ayah counts once its last word was heard, or the one after it was begun; none may be missing in between.
+export function progress(end) {
+  const begun = new Set(), full = new Set(); let done = false, far = 0;
+  return {
+    step(id, word, of) { begun.add(id); far = Math.max(far, id); if (of && word >= of) full.add(id); if ((id === end && full.has(end)) || (id === end + 1 && begun.has(end))) done = true; },
+    get done() { return done; },
+    get past() { let last = null; if (done) for (let id = end + 1; id <= far && begun.has(id); id++) if (full.has(id) || begun.has(id + 1)) last = id; else break; return last; },
+  };
+}
+
 // events: what the engine reported, in order. idOf(ref) gives an ayah's number. Returns the places, in the order recited,
 // and how far the listener managed to follow.
-export function placesToCheck(events, { from, to, idOf, pauses = [] }) {
+// `end`: where the passage itself ends, when someone may recite on past it, up to `to`.
+export function placesToCheck(events, { from, to, end = to, idOf, pauses = [] }) {
   const inside = id => id >= from && id <= to, at = w => idOf(`${w.surah}:${w.ayah}`);
   const heard = events.filter(e => e.type === 'position' && e.state === 'locked' && e.observed[0]).map(e => ({ t: e.timeMs / 1000, id: at(e.observed[0].word) })).filter(h => inside(h.id));
   const findings = new Map();
@@ -54,7 +66,8 @@ export function placesToCheck(events, { from, to, idOf, pauses = [] }) {
   const reached = heard.length ? Math.max(...heard.map(h => h.id)) : null, timeline = [];
   for (const h of heard) if (timeline.at(-1)?.[1] !== h.id) timeline.push([Math.round(Math.max(0, h.t - LAG) * 10) / 10, h.id]);  // which ayah is being recited when
   if (timeline[0]?.[1] === from) timeline[0][0] = 0;
-  return { timeline, places: [...best.values()].sort((a, b) => a.at - b.at || a.id - b.id), followed: new Set(heard.map(h => h.id)).size, of: to - from + 1, reached };
+  const walk = progress(end); for (const e of events) if (e.type === 'position' && e.state === 'locked' && e.observed[0]) { const w = e.observed[0].word; walk.step(at(w), w.word, w.of); }
+  return { done: walk.done, past: walk.past, timeline, places: [...best.values()].sort((a, b) => a.at - b.at || a.id - b.id), followed: new Set(heard.map(h => h.id)).size, of: Math.max(end, reached || 0) - from + 1, reached };
 }
 
 const SECONDS_A_PAGE = 90;  // only to open the likeliest page first; swiping does the rest

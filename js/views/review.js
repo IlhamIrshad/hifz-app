@@ -26,6 +26,8 @@ function validRef(s) {
   return !!surah && +m[2] >= 1 && +m[2] <= surah.ayahs;
 }
 
+let goOn = null;  // a passage to carry on checking after it was drawn again
+
 export async function render(root, pid) {
   const at = location.hash;
   await hush();
@@ -40,6 +42,8 @@ export async function render(root, pid) {
     upto: d.draft.upto || null,  // the last ayah recited, when they stopped early
   };
   const brief = d.practised >= KNOWS_THE_WAY;
+  if (goOn === pid) st.stage = 'grade';
+  goOn = null;
   const token = root.dataset.review = String(Math.random());
   const title = `${labelOf(d.start)} → ${d.end.surah}:${d.end.ayah}`;
   const gradable = new Set(d.gradable);
@@ -64,8 +68,11 @@ export async function render(root, pid) {
     } catch (e) { waiting[attempt] = 0; toast(e.message, 'error'); throw e; }
   }
   const quietly = p => p?.catch(() => {});
-  const nameOf = id => { const a = d.pages.flatMap(p => p.ayahs).find(x => x.id === id); return `${a.surah}:${a.ayah}`; };
-  const counts = id => gradable.has(id) && !(st.upto && id > st.upto);  // graded this time
+  let live = null;
+  const nameOf = id => { const a = d.pages.flatMap(p => p.ayahs).find(x => x.id === id); return a ? `${a.surah}:${a.ayah}` : live?.name(id) ?? ''; };
+  const counts = id => gradable.has(id) && id <= (st.upto || d.end.id);  // graded this time
+  // How far they got, when that isn't the end of the passage. Going further needs more pages, so the screen is drawn again.
+  async function goTo(id) { await save('self', { upto: id }); goOn = pid; await render(root, pid); }
 
   const here = () => location.hash === at && root.dataset.review === token;
   async function pickUpOtherDevices() {
@@ -92,8 +99,8 @@ export async function render(root, pid) {
   // ------------------------------------------------------------ stages
   async function recite() {
     const isAdd = d.kind === 'add';
-    const check = el('button', { class: 'primary', onclick: async () => { check.disabled = true; await rec.finish(); live?.leave(); st.stage = 'grade'; draw(); } });
-    const live = await follow?.({ pid, span, from: d.start, to: d.end, idOf: r => { const [s, a] = r.split(':').map(Number); return d.pages.flatMap(p => p.ayahs).find(x => x.surah === s && x.ayah === a)?.id ?? null; }, nameOf }).catch(() => null);
+    const check = el('button', { class: 'primary', onclick: async () => { check.disabled = true; const was = rec.seconds() != null; await rec.finish(); const past = was && live ? live.past() : undefined; live?.leave(); if (past !== undefined && past !== (d.recited?.id ?? null)) { await goTo(past); return; } st.stage = 'grade'; draw(); } });
+    live = await follow?.({ pid, span, from: d.start, to: d.limit, end: d.end, kind: d.kind }).catch(e => { console.warn('listener', e); return null; }) ?? null;
     if (live) addEventListener('hashchange', () => live.leave(), { once: true });
     let state0 = null;
     const rec = await recordBox(pid, span, state => {
@@ -104,7 +111,7 @@ export async function render(root, pid) {
     // stuck without anyone to prompt: look at one ayah, and mark it, without stopping the recording
     const looked = el('div', { class: 'looked', 'aria-live': 'polite' }), shown = new Set(), byPeek = () => Object.entries(st.marks.self).filter(([, m]) => m.peek).map(([id]) => +id);
     const tell = () => fill(looked, byPeek().map(id => el('p', {}, [`${nameOf(id)} is marked Again. `, el('button', { class: 'small', onclick: () => { delete st.marks.self[id]; saveMarks.self(); tell(); } }, 'Undo')])));
-    const look = peek && el('button', { onclick: () => peek({ pages: d.pages, gradable, shown, last: Math.max(...shown, ...byPeek(), 0) || null, seconds: rec.seconds?.(), where: rec.seconds?.() != null ? live?.where() : null, recording: () => rec.seconds?.() != null, mark: id => { st.marks.self[id] = { grade: 'again', error: 'stuck', jump: null, peek: true }; saveMarks.self(); tell(); } }) }, 'I’m stuck: peek');
+    const look = peek && el('button', { onclick: () => peek({ pages: d.pages, gradable, limit: d.limit?.id, shown, last: Math.max(...shown, ...byPeek(), 0) || null, seconds: rec.seconds?.(), where: rec.seconds?.() != null ? live?.where() : null, recording: () => rec.seconds?.() != null, mark: id => { st.marks.self[id] = { grade: 'again', error: 'stuck', jump: null, peek: true }; saveMarks.self(); tell(); } }) }, 'I’m stuck: peek');
     tell();
     fill(root, 
       el('h1', {}, isAdd ? 'Recite the new material' : 'Recite'),
@@ -239,13 +246,15 @@ export async function render(root, pid) {
   // Stopped before the end: only what was recited is graded, and the rest stays open as a passage of its own.
   const earlyBtn = el('button', { onclick: () => { st.choosing = true; early(); } }, 'I stopped early'), earlyBox = el('div', { 'aria-live': 'polite' });
   function stopAt(id) {
-    st.choosing = false; st.upto = id && id < d.end.id ? id : null;
+    st.choosing = false; st.upto = id && id !== d.end.id ? id : null;
     quietly(save('self', { upto: st.upto })); refreshOverlay(); early(); panel(); st.places?.refresh();
   }
   function early() {
-    const next = st.upto && nameOf(st.upto + 1), end = `${d.end.surah}:${d.end.ayah}`;
+    const short = st.upto && st.upto < d.end.id, next = short && nameOf(st.upto + 1), end = `${d.end.surah}:${d.end.ayah}`, more = d.recited && d.recited.id - d.end.id, extra = st.upto > d.end.id ? st.upto - d.end.id : 0;
     earlyBtn.hidden = !stopsEarly || !!st.correcting || !!st.upto || !!st.choosing || gradable.size < 2;
     fill(earlyBox, st.choosing ? el('p', { class: 'notice' }, ['Tap the last ayah you recited. ', el('button', { class: 'small', onclick: () => { st.choosing = false; early(); } }, 'Cancel')])
+      : extra ? el('p', { class: 'notice ok' }, [`You recited ${extra} more ayah${extra === 1 ? '' : 's'}, to ${nameOf(st.upto)}. ${extra === 1 ? 'It’s' : 'They’re'} graded too. `, el('button', { class: 'small', onclick: () => stopAt(null) }, extra === 1 ? 'Leave it out' : 'Leave them out')])
+      : more && !st.upto ? el('p', { class: 'notice' }, [`The ${more === 1 ? 'ayah' : `${more} ayahs`} after ${end} ${more === 1 ? 'isn’t' : 'aren’t'} graded. `, el('button', { class: 'small', onclick: () => stopAt(d.recited.id) }, more === 1 ? 'Grade it too' : 'Grade them too')])
       : st.upto ? el('p', { class: 'notice' }, [`You stopped at ${nameOf(st.upto)}. ${next === end ? next : `${next} to ${end}`} ${next === end ? 'stays' : 'stay'} for later. `, el('button', { class: 'small', onclick: () => stopAt(null) }, 'I finished it')]) : null);
   }
 
@@ -272,8 +281,8 @@ export async function render(root, pid) {
       st.player = p; p.side.append(submitBtn); fill(dockEl, p.bar); panel();
       // where there is a second listener: the places it suggests hearing again. Marking there is the same as tapping the page.
       const mark = (id, grade) => { if (grade === 'good') delete st.marks.self[id]; else st.marks.self[id] = { grade, error: null, jump: null }; saveMarks.self(); refreshOverlay(); panel(); };
-      const places = await placesBox?.({ pid, span, from: d.start, to: d.end }, { gradable, gradeOf: id => st.marks.self[id]?.grade || 'good', mark, play: t => p.playAt(t), filtered: p.filtered,
-        heard: r => { st.timeline = r.timeline || []; p.mark(r.places.map(x => x.at + 4)); early(); }, stopAt: st.upto ? null : stopAt });
+      const places = await placesBox?.({ pid, span, from: d.start, to: d.limit || d.end, end: d.end }, { gradable, gradeOf: id => st.marks.self[id]?.grade || 'good', mark, play: t => p.playAt(t), filtered: p.filtered,
+        heard: r => { st.timeline = r.timeline || []; p.mark(r.places.map(x => x.at + 4)); early(); }, stopAt: st.upto ? null : stopAt, goTo: id => goTo(id).catch(e => toast(e.message, 'error')), recited: d.recited?.id || d.end.id });
       if (places && here() && st.stage === 'grade') { st.places = places; root.querySelector('.review-grid').before(places.box); }
     });
   }

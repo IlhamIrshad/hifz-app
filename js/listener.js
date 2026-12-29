@@ -1,6 +1,7 @@
 // The second listener on this device: downloading it once, and having it listen to a recording. The sound never leaves
 // the device; it goes from the recording to a worker and is thrown away.
-import { placesToCheck } from '../core/listening.js';
+import { placesToCheck, progress } from '../core/listening.js';
+import { device } from './device.js';
 import { load } from './recorder.js';
 import { within } from './fetchall.js';
 import { BYTES, FILES, VERSION } from './listener-files.js';
@@ -91,7 +92,7 @@ function openEngine({ from, to }, on = {}) {
   worker.postMessage({ type: 'open', folder: FOLDER, store: STORE, from, to });
   return { heard, isReady, ask: (m, move) => worker.postMessage(m, move || []), stop: why => { worker.terminate(); no(new Error(why || 'Stopped.')); } };
 }
-const answer = ({ span, from, to, idOf }, { events, pauses, seconds }, took) => ({ span, seconds: Math.round(seconds), took: Math.round(took * 10) / 10, ...placesToCheck(events, { from: idOf(`${from.surah}:${from.ayah}`), to: idOf(`${to.surah}:${to.ayah}`), idOf, pauses }) });
+const answer = ({ span, from, to, end = to, idOf }, { events, pauses, seconds }, took) => ({ span, seconds: Math.round(seconds), took: Math.round(took * 10) / 10, ...placesToCheck(events, { from: idOf(`${from.surah}:${from.ayah}`), to: idOf(`${to.surah}:${to.ayah}`), end: idOf(`${end.surah}:${end.ayah}`), idOf, pauses }) });
 const keepAnswer = async (pid, out) => { await store.set(HEARD, { ...await store.get(HEARD), [pid]: out }); return out; };
 
 // Listen to a passage's recording. onProgress gets 0 to 1. The answer is kept until the passage is submitted.
@@ -128,16 +129,25 @@ export async function follow(what) {
   if (!listener.on) return null;
   const note = await store.get(NOTE); if (note?.live) { await store.set(TROUBLE, (await store.get(TROUBLE) || 0) + 1); await store.forget(NOTE); }
   if (await liveOff()) return null;
-  const { pid, idOf } = what; let engine = null, place = null, sent = 0, live = false, tell = () => {};
-  const warm = () => engine ??= openEngine(what, { at: m => { const id = idOf(`${m.surah}:${m.ayah}`); if (id) { place = { id, word: m.word, of: m.of, t: m.t }; tell(place); } } });
+  const m = device.api.mushaf; what = { ...what, idOf: r => m.resolve(r) };
+  const { pid, idOf } = what, last = idOf(`${what.end.surah}:${what.end.ayah}`); let engine = null, place = null, walk = progress(last), sent = 0, live = false, tell = () => {};
+  const warm = () => engine ??= openEngine(what, { at: m => { const id = idOf(`${m.surah}:${m.ayah}`); if (id) { place = { id, word: m.word, of: m.of, t: m.t }; walk.step(id, m.word, m.of); tell({ ...place, left: Math.max(0, last - id), done: walk.done, past: walk.past }); } } });
   warm();  // it takes a few seconds to load: begin while the cue is being read
   return {
     onPlace(f) { tell = f; },
-    name: id => what.nameOf(id), forget: () => forgetHeard(pid),
+    name: id => m.ref(id),
+    // What to say once the end has been reached: a title, and what happens to anything recited after it.
+    arrived({ past }) {
+      const more = past ? past - last : 0;
+      if (more) return ['Past the end of your passage', `${more} more ayah${more === 1 ? '' : 's'} so far, to ${m.ref(past)}. ${more === 1 ? 'It' : 'They'} can be graded too.`];
+      return ['That’s the end of your passage', what.kind === 'add' ? 'Stop here. Only the ayahs you chose are added.' : idOf(`${what.to.surah}:${what.to.ayah}`) === last ? 'Stop here. What comes next isn’t in your schedule.' : 'Stop here, or carry on if you have time: what you recite after this can be graded too.'];
+    },
+    forget: () => forgetHeard(pid),
     leave() { if (!live) this.cancel(); },  // the screen was left without recording
     // The sound from the first moment of the recording on, in whatever rate the microphone gives.
-    begin() { if (live) { engine?.stop(); engine = null; } warm(); live = true; place = null; sent = 0; store.set(NOTE, { pid, live: true }); forgetHeard(pid); },
+    begin() { if (live) { engine?.stop(); engine = null; } warm(); live = true; place = null; walk = progress(last); sent = 0; store.set(NOTE, { pid, live: true }); forgetHeard(pid); },
     hear(sound, rate) { if (live && engine) { sent += sound.length / rate; engine.ask({ type: 'sound', sound, rate }, [sound.buffer]); } },
+    past: () => walk.past,  // the last ayah recited in full after the end of the passage
     where: () => place && { ...place, ago: sent - place.t },
     // The recording has ended: finish what is left, and keep the answer as if the recording had been listened to.
     end() {

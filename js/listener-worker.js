@@ -30,8 +30,8 @@ function keep(list) {
     if (e.type === 'checker') { events.push(e); continue; }
     if (e.type !== 'position' || e.state !== 'locked' || !e.observed[0]) continue;
     const { surah, ayah, word } = e.observed[0].word, now = `${surah}:${ayah}:${word}`;
-    events.push({ type: e.type, state: e.state, timeMs: e.timeMs, observed: [{ word: { surah, ayah, word } }] });
-    if (now !== last) { last = now; postMessage({ type: 'at', surah, ayah, word, of: words.get(`${surah}:${ayah}`) || null, t: e.timeMs / 1000 }); }
+    const of = words.get(`${surah}:${ayah}`) || null; events.push({ type: e.type, state: e.state, timeMs: e.timeMs, observed: [{ word: { surah, ayah, word, of } }] });
+    if (now !== last) { last = now; postMessage({ type: 'at', surah, ayah, word, of, t: e.timeMs / 1000 }); }
   }
 }
 const steps = {

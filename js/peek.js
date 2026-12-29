@@ -3,6 +3,7 @@
 import { likelyPage } from '../core/listening.js';
 import { openBig } from './bigpages.js';
 import { cueView, pageView } from './mushaf.js';
+import { device } from './device.js';
 import { api, el, fill, svg } from './util.js';
 
 // shown: ids uncovered so far, kept between looks. mark(id) marks one Again. recording() says whether one is running.
@@ -12,8 +13,8 @@ export function peek(what) { return what.where ? byPlace(what) : onPages(what); 
 const still = recording => (recording() ? el('p', { class: 'still' }, [el('i', { class: 'rec-dot on', 'aria-hidden': 'true' }), 'Still recording']) : null);
 
 async function byPlace(what) {
-  const { pages, gradable, shown, where, recording, mark } = what, all = new Map(pages.flatMap(p => p.ayahs).filter(a => a.in_passage).map(a => [a.id, a])), ref = id => `${all.get(id).surah}:${all.get(id).ayah}`;
-  const finished = where.of && where.word >= where.of, last = Math.max(...all.keys());
+  const { pages, gradable, shown, where, recording, mark } = what, mine = pages.flatMap(p => p.ayahs).filter(a => a.in_passage).map(a => a.id), first = Math.min(...mine), last = Math.max(...mine, what.limit || 0), all = { has: id => id >= first && id <= last }, ref = id => device.api.mushaf.ref(id), can = id => gradable.has(id) || (id > Math.max(...mine) && id <= last);  // reciting on is graded too
+  const finished = where.of && where.word >= where.of;
   let target = finished ? Math.min(where.id + 1, last) : where.id, open = false;
   const said = finished ? where.id : where.id - 1, before = () => (all.has(target - 1) && (target - 1 <= said || shown.has(target - 1)) ? target - 1 : null), pictures = new Map();
   const picture = async id => { if (!pictures.has(id)) pictures.set(id, (await api(`/api/crops?refs=${ref(id)}`))[0]); const c = pictures.get(id); return el('div', { class: 'crop' }, cueView({ kind: 'ayah', ayah: c.ayah, page: c.page })); };
@@ -27,7 +28,7 @@ async function byPlace(what) {
       prev ? [el('h2', {}, `Up to ${ref(prev)}`), was] : null,
       el('h2', {}, [`${say}: `, ref(id)]),
       open ? now : el('button', { class: 'covered-one', onclick: () => { open = true; shown.add(id); draw(); } }, `Show ${ref(id)}`),
-      open ? el('div', { class: 'stack' }, [gradable.has(id) ? el('button', { class: 'btn primary big', onclick: () => { mark(id); close(); } }, `Mark ${ref(id)} Again, carry on`) : null, el('button', { class: 'big', onclick: () => close() }, 'Carry on without marking')]) : null,
+      open ? el('div', { class: 'stack' }, [can(id) ? el('button', { class: 'btn primary big', onclick: () => { mark(id); close(); } }, `Mark ${ref(id)} Again, carry on`) : null, el('button', { class: 'big', onclick: () => close() }, 'Carry on without marking')]) : null,
       el('div', { class: 'two peek-steps' }, [el('button', { disabled: !all.has(id - 1), onclick: () => go(id - 1) }, all.has(id - 1) ? `‹ ${ref(id - 1)}` : '‹'), el('button', { disabled: !all.has(id + 1), onclick: () => go(id + 1) }, all.has(id + 1) ? `${ref(id + 1)} ›` : '›')]),
       el('button', { class: 'plainrow', onclick: () => { close(); onPages({ ...what, last: where.id }); } }, 'Not where I am: find it on the page'));
   }

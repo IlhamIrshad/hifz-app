@@ -129,7 +129,7 @@ export function buildState(mushaf, events) {
       }
       if (p.status === 'submitted') { duplicates.push(e.id); continue; }  // graded on two devices: the earlier one counts
       const marks = corrected.get(e.id) || e, isAdd = e.kind === 'add', day = toDay(e.day);
-      p.status = 'submitted'; p.end = Math.min(p.end, e.end); p.recorded = e.recorded || null; p.submit = e.id; p.finished = e.day; p.corrected = corrected.has(e.id); p.graded = [];
+      p.status = 'submitted'; p.extra = Math.max(0, e.end - p.end); p.end = e.end; p.recorded = e.recorded || null; p.submit = e.id; p.finished = e.day; p.corrected = corrected.has(e.id); p.graded = [];
       for (let id = e.start; id <= e.end; id++) {
         const i = id - 1;
         if (isAdd ? scheduled[i] || paused[i] : !scheduled[i]) continue;
