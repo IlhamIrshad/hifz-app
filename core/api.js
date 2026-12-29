@@ -1,7 +1,7 @@
 // The same requests the laptop app's server answers (hifz/server.py), answered on the device from the shared history.
 import { UserError, validate } from './config.js';
 import { toDay, toIso, todayIso } from './days.js';
-import { forecast, planToday } from './planner.js';
+import { forecast, planToday, longestPassage } from './planner.js';
 import { AGAIN, DEFAULT_PARAMETERS } from './fsrs.js';
 import { GRADE, NAME, buildState, combine, emptyDraft, planPid } from './state.js';
 import { goalName, goalRanges, nextRamadan } from './goal.js';
@@ -102,6 +102,17 @@ export function createApi(mushaf, log, { today = null } = {}) {
     const items = planToday(st.snap, toDay(day), day, st.cfg, { runsToday: run, taken, usedLines: used, extra });
     log.append('plan', { day, run, extra, items: items.map(p => [p.start + 1, p.end + 1, p.budget / st.cfg.lines_per_page, p.weight]) });
     return items.map(p => planPid(day, p.start + 1, p.end + 1));
+  }
+  // What is left from another day, or from a passage stopped early, can touch something else that is still open: those become
+  // one passage. Not new material, not what they chose themselves, and nothing already begun: marked, or in `keep` (recorded).
+  function joinOpen({ keep = [] }, day) {
+    todayView(day);  // plans the day first, if nothing has yet
+    const longest = longestPassage(state().cfg), begun = p => keep.includes(p.id) || Object.keys(p.draft.self).length || Object.keys(p.draft.partner).length || p.draft.partner_done || p.draft.upto;
+    const list = [...state().passages.values()].filter(p => p.status === 'open' && p.kind !== 'add' && !(p.picked && !p.of) && !lapsed(p, day) && !begun(p)).sort((a, b) => a.start - b.start), groups = [];
+    for (const p of list) { const g = groups.at(-1); if (g && g.at(-1).end + 1 === p.start && mushaf.lines(g[0].start, p.end) <= longest + 1e-9) g.push(p); else groups.push([p]); }
+    const touching = groups.filter(g => g.length > 1);
+    for (const g of touching) log.append('join', { pids: g.map(p => p.id) });
+    return { joined: touching.length };
   }
   // Recite a page, surah or range of your own choosing: whatever of it is in the schedule.
   function pick(sel, day) {
@@ -241,7 +252,8 @@ export function createApi(mushaf, log, { today = null } = {}) {
       const list = state().history.get(id);
       if (list.at(-1).submit !== p.submit) throw new UserError('some of these ayahs have been reviewed since; remove them from the schedule instead');
     }
-    for (const r of state().passages.values()) if (r.of === pid && r.status === 'open') log.append('drop', { pid: r.id });  // one passage again
+    const rest = [...state().passages.values()].find(r => r.of === pid && r.status === 'open');
+    if (rest) { if (rest.alone) log.append('join', { apart: rest.id }); log.append('drop', { pid: rest.id }); }  // one passage again
     log.append('undo', { target: p.submit, day });
     return { id: pid, reopened: n };
   }
@@ -413,6 +425,7 @@ export function createApi(mushaf, log, { today = null } = {}) {
       if (key === 'GET page') { mushaf.pageInfo(+b); return withNotes(place(state(), mushaf, day, { page: +b })); }
       if (key === 'GET surah') { mushaf.id(+b, 1); return withNotes(place(state(), mushaf, day, { surah: +b })); }
       if (key === 'POST recite') return pick(body, day);
+      if (key === 'POST join') return joinOpen(body, day);
       if (key === 'GET next') return next(day);
       if (key === 'GET goal') return goalView(day);
       if (key === 'PUT goal') return setGoal(body, day);

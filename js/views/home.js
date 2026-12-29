@@ -1,6 +1,7 @@
 // Today: the run of days, how far through the day's passages you are, and one button for the next one.
 import { api, el, fill, fmtDate, fmtPages, labelOf, toast } from '../util.js';
 import { canRecord, tidy } from '../recorder.js';
+import { joinTouching } from '../join.js';
 import { tidyHeard } from '../listener.js';
 import { weekSeen } from './checks.js';
 import { inARow, star, weekRow } from '../star.js';
@@ -59,6 +60,7 @@ const row = (p, side) => el('li', {}, el('a', { href: `#/review/${p.id}` }, [el(
 const tally = t => [`${t.good} Good`, t.hard ? `${t.hard} Hard` : null, t.again ? `${t.again} Again` : null].filter(Boolean).join(', ');
 
 export async function render(root) {
+  await joinTouching();
   const reload = () => render(root), t = await api('/api/home'), s = t.streak;
   const open = t.passages.filter(p => p.status === 'open'), done = t.passages.filter(p => p.status !== 'open');
   badge(open.length);

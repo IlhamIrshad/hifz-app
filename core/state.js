@@ -11,6 +11,7 @@
 //   submit    {pid, kind, date, start, end, day, self, partner}              a graded passage
 //   correct   {target, self, partner}  /  undo {target, day}                 of a submit event
 //   drop      {pid}
+//   join      {pids}  or  {apart: pid}                                       open passages that touch, made into the first of them, or undone
 //   schedule  {action: pause|resume|remove, start, end}
 //   config    {changes}
 //   pair      {ayah, to, day}                                                 an ayah mixed up with another, added afterwards
@@ -93,6 +94,14 @@ export function buildState(mushaf, events) {
     } else if (e.type === 'drop') {
       const p = passages.get(e.pid);
       if (p?.status === 'open') p.status = 'dropped';
+    } else if (e.type === 'join' && e.apart) {
+      const p = passages.get(e.apart); if (p?.status !== 'open' || !p.alone) continue;
+      p.end = p.alone; delete p.alone; for (const q of passages.values()) if (q.joined === p.id && q.status === 'dropped') { q.status = 'open'; delete q.joined; }
+    } else if (e.type === 'join') {
+      const list = e.pids.map(pid => passages.get(pid)), first = list[0];
+      if (list.some(p => p?.status !== 'open') || list.some((p, i) => i && p.start !== list[i - 1].end + 1)) continue;  // something happened to one of them on another device
+      first.alone ??= first.end; first.end = list.at(-1).end; first.picked = list.every(p => p.picked); first.kind = list.some(p => p.kind === 'review') ? 'review' : first.kind;
+      for (const p of list.slice(1)) { for (const q of passages.values()) if (q.joined === p.id) q.joined = first.id; p.status = 'dropped'; p.joined = first.id; if (p.alone) { p.end = p.alone; delete p.alone; } }
     } else if (e.type === 'break') breaks.push(e);
     else if (e.type === 'reminders') reminders.set(e.dev, e);
     else if (e.type === 'queue') queue = e.items;

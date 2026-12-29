@@ -1,10 +1,12 @@
 // After a passage: the run ticks up on the first one of the day, then what this passage changed.
 import { api, el, fill, toast } from '../util.js';
 import { badge } from '../remind.js';
+import { joinTouching } from '../join.js';
 import { inARow, star, weekRow } from '../star.js';
 import { minutesText } from '../../core/streak.js';
 
 export async function render(root, pid) {
+  await joinTouching();  // the rest of a passage stopped early may touch the next one
   const f = await api(`/api/passages/${encodeURIComponent(pid)}/finish`), s = f.streak, first = f.first_today;
   const big = star('on', first ? s.days - 1 : s.days), total = f.done + f.left;
   badge(f.left);

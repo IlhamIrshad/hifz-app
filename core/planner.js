@@ -75,7 +75,8 @@ export function planDay(snap, day, cfg, sched, rng, { taken = null, budgetLines 
     }
     return pickUpStranded(out, must, free, snap, w, remaining);
   };
-  if (!cfg.agains_first || extra) return attempt(rng, []);
+  const longest = longestPassage(cfg);
+  if (!cfg.agains_first || extra) return joinTouching(attempt(rng, []), longest);
   // Agains first: plan as usual, then plan again around any due Again that was left out, until none is (or nothing helps).
   const due = []; for (let i = 0; i < snap.n; i++) if (open[i] && snap.relearning[i] && snap.due[i] <= day) due.push(i);
   const covers = (p, i) => p.start <= i && i <= p.end, first = new Set(), dice = rng.copy();
@@ -86,8 +87,23 @@ export function planDay(snap, day, cfg, sched, rng, { taken = null, budgetLines 
     for (const i of missed) first.add(i);
     plan = attempt(dice.copy(), first);
   }
+  plan = joinTouching(plan, longest);
   const holds = plan.map(p => due.some(i => covers(p, i)));
   return [...plan.filter((_, k) => holds[k]), ...plan.filter((_, k) => !holds[k])];
+}
+
+// Passages are picked one at a time, so two of them can turn out to touch. Those are one stretch to recite, up to the
+// longest passage there may be. It takes the place of the first of them in the plan.
+export const longestPassage = cfg => Math.max(...cfg.budget_distribution.map(d => d.pages)) * cfg.lines_per_page;
+function joinTouching(plan, longest) {
+  const out = [...plan], order = [...plan].sort((a, b) => a.start - b.start); let a = order[0];
+  for (const b of order.slice(1)) {
+    const lines = a.lines + b.lines;
+    if (a.end + 1 !== b.start || lines > longest + EPS) { a = b; continue; }
+    const one = { start: a.start, end: b.end, lines, weight: a.weight + b.weight, budget: Math.max(a.budget, b.budget, lines) }, [i, j] = [out.indexOf(a), out.indexOf(b)].sort((x, y) => x - y);
+    out[i] = one; out.splice(j, 1); a = one;
+  }
+  return out;
 }
 
 // A due Again just before a planned passage, with no page or surah end left to stop at, can't have a passage
